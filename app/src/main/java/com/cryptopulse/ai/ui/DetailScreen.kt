@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
@@ -42,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cryptopulse.ai.data.PredictionRecord
 import com.cryptopulse.ai.engine.Forecast
+import com.cryptopulse.ai.engine.ForecastCurve
 import com.cryptopulse.ai.engine.Predictor
 import com.cryptopulse.ai.engine.Signals
 import kotlin.math.roundToInt
@@ -94,7 +96,13 @@ private fun PriceBlock(s: DetailState) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(Fmt.price(t?.last), fontSize = 28.sp, fontWeight = FontWeight.Bold, color = changeColor(t?.changePct ?: 0.0))
-            Text(Fmt.pct(t?.changePct) + "  (24س)", fontSize = 13.sp, color = changeColor(t?.changePct ?: 0.0))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(Fmt.pct(t?.changePct) + "  (24س)", fontSize = 13.sp, color = changeColor(t?.changePct ?: 0.0))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(if (s.live) C.Up else C.Muted))
+                Spacer(Modifier.width(4.dp))
+                Text(if (s.live) "مباشر" else "غير متصل", fontSize = 11.sp, color = if (s.live) C.Up else C.Muted)
+            }
         }
         Column(Modifier.width(170.dp)) {
             Mini("أعلى 24س", Fmt.price(t?.high24))
@@ -139,8 +147,14 @@ private fun LazyListScope.chartTab(s: DetailState, vm: DetailViewModel) {
             s.chart.isNotEmpty() -> {
                 val t = s.ticker
                 val ref = if (t != null && !t.changePct.isNaN()) t.last / (1 + t.changePct / 100) else null
-                PriceChart(s.chart, s.forecast?.forecasts, ref, s.interval, onFutureSelected = vm::selectHours)
-                Text("انقر على الخط أو اسحب لرؤية معلومات أي نقطة", color = C.Muted, fontSize = 11.sp,
+                PriceChart(
+                    s.chart, s.forecast?.forecasts, ref, s.interval,
+                    rangeHours = s.selectedHours, cursorMin = s.cursorMin,
+                    anchorT = (s.forecast?.candleT ?: 0L) + 3600L,
+                    onCursor = vm::setCursor, onClearCursor = vm::clearCursor,
+                )
+                if (s.forecast?.forecasts != null) StepBar(s, vm)
+                Text("اسحب على الرسم للحركة السريعة، أو استعمل ◀ ▶ للخطوة بالضبط", color = C.Muted, fontSize = 11.sp,
                     modifier = Modifier.fillMaxWidth().padding(4.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
             s.chartError != null -> Box(Modifier.padding(12.dp)) { ErrorBox(s.chartError ?: "") { vm.setInterval(s.interval) } }
@@ -163,11 +177,19 @@ private fun LazyListScope.chartTab(s: DetailState, vm: DetailViewModel) {
         item {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (f in fcs) Chip(shortH(f.hours), f.hours == s.selectedHours) { vm.selectHours(f.hours) }
+                for (h in RANGES) Chip(shortH(h) + if (h > ForecastCurve.MODEL_MAX_HOURS) "*" else "", h == s.selectedHours) { vm.selectHours(h) }
             }
         }
-        val f = fcs.firstOrNull { it.hours == s.selectedHours } ?: fcs.first()
-        item { Box(Modifier.padding(12.dp)) { ForecastCard(f, fr.candleT, fr.historyHours) } }
+        item {
+            Text("هذه الرقاقات تحدد مدى الرسم الأمامي (حتى أين يمتد). حركة المؤشر تتبع فاصل الرسم أعلاه.  * بعد 7 أيام: نطاق إحصائي فقط، النموذج لا يتوقع هنا.",
+                color = C.Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        }
+        val f = fcs.firstOrNull { it.hours == s.selectedHours }
+        if (f != null) {
+            item { Box(Modifier.padding(12.dp)) { ForecastCard(f, fr.candleT, fr.historyHours) } }
+        } else {
+            item { Box(Modifier.padding(12.dp)) { RangeOnlyCard(fcs, s.selectedHours) } }
+        }
     }
     s.forecast?.signals?.let { sig ->
         item { SectionTitleP("أسباب التوقع (حالة المؤشرات التي يقرأها النموذج)") }
@@ -183,7 +205,45 @@ private fun LazyListScope.chartTab(s: DetailState, vm: DetailViewModel) {
     }
 }
 
-private fun shortH(h: Int) = if (h < 72) "${h}س" else "${h / 24} أيام"
+private val RANGES = listOf(1, 3, 6, 12, 24, 72, 168, 336, 720, 2160, 4320)
+
+private fun shortH(h: Int) = when {
+    h < 72 -> "${h}س"
+    h < 336 -> "${h / 24} أيام"
+    h == 336 -> "أسبوعان"
+    h == 720 -> "شهر"
+    else -> "${h / 720} أشهر"
+}
+
+/** ◀ ▶ buttons: one chart-interval step each, with the current step and cursor time. */
+@Composable
+private fun StepBar(s: DetailState, vm: DetailViewModel) {
+    val step = ForecastCurve.stepMinutes(s.interval)
+    val at = if (s.cursorMin > 0) minutesText(s.cursorMin.toDouble()) else "—"
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("◀", false) { vm.step(-1) }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("الخطوة: ${minutesText(step.toDouble())}", color = C.Text, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("المؤشر بعد: $at", color = C.Muted, fontSize = 11.sp)
+        }
+        Chip("▶", false) { vm.step(1) }
+    }
+}
+
+@Composable
+private fun RangeOnlyCard(fcs: List<Forecast>, hours: Int) {
+    val p = ForecastCurve.at(fcs, hours * 60.0) ?: return
+    Card {
+        Text("بعد ${shortH(hours)}", color = C.Gold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Spacer(Modifier.height(6.dp))
+        KeyValue("النطاق المحتمل (80%)", "${Fmt.price(p.low)} – ${Fmt.price(p.high)}")
+        KeyValue("الاتجاه / السعر المتوقع", "لا يوجد")
+        Spacer(Modifier.height(6.dp))
+        Text("النموذج مدرَّب على توقع حتى 7 أيام فقط. هذا النطاق إحصائي محض من تقلب السوق الحالي (متمركز حول السعر الحالي بلا ميل للصعود أو الهبوط)، وليس توقعاً للسعر.",
+            color = C.WarnText, fontSize = 12.sp)
+    }
+}
 
 @Composable
 private fun SectionTitleP(t: String) = Box(Modifier.padding(horizontal = 16.dp)) { SectionTitle(t) }

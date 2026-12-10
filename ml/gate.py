@@ -74,25 +74,46 @@ def candles_1h(pair, max_points=10000):
     return [got[k] for k in sorted(got)]
 
 
-def funding_history(base, limit=1000):
-    """
-    Perpetual funding settlements for BASE_USDT, ascending: list of (unix_time, rate).
-    Returns [] when the coin has no USDT perpetual on Gate.io (or the call fails): such
-    coins are simply trained without funding information (has_fund = 0).
-    """
+def _funding_page(base, limit, to=None):
+    """One page of funding settlements (unordered list of (t, r)); None if the coin has no perpetual."""
     for host in HOSTS:
         url = "%s/futures/usdt/funding_rate?contract=%s_USDT&limit=%d" % (host, base, limit)
+        if to is not None:
+            url += "&to=%d" % to
         for a in range(3):
             try:
                 req = urllib.request.Request(url, headers=UA)
                 with urllib.request.urlopen(req, timeout=30) as r:
                     rows = json.loads(r.read().decode())
-                out = sorted((int(x["t"]), float(x["r"])) for x in rows)
-                return out
+                return [(int(x["t"]), float(x["r"])) for x in rows]
             except urllib.error.HTTPError as e:
                 if 400 <= e.code < 500 and e.code != 429:
-                    return []
+                    return None
                 time.sleep(1.5 * (a + 1))
             except Exception:
                 time.sleep(1.5 * (a + 1))
-    return []
+    return None
+
+
+def funding_history(base, limit=1000, max_pages=8, page=_funding_page):
+    """
+    Perpetual funding settlements for BASE_USDT, ascending: list of (unix_time, rate).
+    Pages backwards in time (`to` = oldest seen - 1) until no older settlements come back, so a
+    server-side cap on `limit` cannot silently shorten the history. If `to` were ignored the same
+    page repeats, nothing new arrives and the loop stops. Returns [] when the coin has no USDT
+    perpetual (or every call fails): such coins are trained without funding (has_fund = 0).
+    """
+    got = {}
+    to = None
+    for _ in range(max_pages):
+        rows = page(base, limit, to)
+        if not rows:
+            break
+        before = len(got)
+        for t, r in rows:
+            got[t] = r
+        if len(got) == before:
+            break
+        to = min(t for t, _ in rows) - 1
+        time.sleep(0.15)
+    return sorted(got.items())

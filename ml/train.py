@@ -25,6 +25,7 @@ import engine as E  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "app", "src", "main", "assets")
+FUND_COVER = {}   # coin -> share of its candle history that has funding data
 FUNDING = {}      # coin -> ascending [(unix_time, funding_rate)], filled by load_real
 
 # The app's home list + liquid coins, so one model learns general behaviour.
@@ -70,7 +71,11 @@ def load_real(cache_dir):
         fh = gate.funding_history(coin)
         if len(fh) >= 3:
             FUNDING[coin] = fh
-            log(coin, "funding settlements:", len(fh))
+            cover = sum(1 for cd in series[coin] if cd[0] >= fh[0][0]) / len(series[coin])
+            FUND_COVER[coin] = cover
+            log(coin, "funding settlements:", len(fh), "from",
+                dt.datetime.fromtimestamp(fh[0][0], dt.timezone.utc).date(),
+                "= covers %.0f%% of its candle history" % (100 * cover))
         else:
             log(coin, "no funding history (no perpetual): trained without funding")
         log(coin, len(series[coin]), "candles",
@@ -236,8 +241,9 @@ def main():
     blocks, metrics = [], {"horizons": [], "coins_used": sorted(series), "synthetic": a.synthetic,
                            "trained": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
                            "method": "HistGradientBoosting (LightGBM-style GBDT), pooled coins, "
-                                     "purged expanding walk-forward, %d folds; %d features incl. perpetual funding (coins with funding: %s)"
-                                     % (FOLDS, len(E.FEATURES), ", ".join(sorted(FUNDING)) or "none")}
+                                     "purged expanding walk-forward, %d folds; %d features incl. perpetual funding (coins with funding: %s; funding covers %.0f%% of their history on average)"
+                                     % (FOLDS, len(E.FEATURES), ", ".join(sorted(FUNDING)) or "none",
+                                        100 * sum(FUND_COVER.values()) / max(1, len(FUND_COVER)))}
     for h in E.HORIZONS:
         d = samples[h]
         log("horizon", h, "samples", len(d["y"]))

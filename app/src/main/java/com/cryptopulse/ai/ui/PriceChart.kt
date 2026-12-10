@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,7 +35,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cryptopulse.ai.data.ChartCandle
-import com.cryptopulse.ai.engine.Analysis
+import com.cryptopulse.ai.engine.CurveKind
+import com.cryptopulse.ai.engine.ForecastCurve
 import com.cryptopulse.ai.engine.Forecast
 import com.cryptopulse.ai.engine.Indicators
 import com.cryptopulse.ai.engine.Predictor
@@ -42,11 +44,10 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 private sealed interface Sel
 private data class PastSel(val i: Int) : Sel
-private data class FutureSel(val k: Int) : Sel
+private data class FutureSel(val minutes: Double) : Sel
 
 /**
  * TradingView-style line chart: price line with gradient, forecast zone on the right,
@@ -58,15 +59,28 @@ fun PriceChart(
     forecasts: List<Forecast>?,
     refPrice: Double?,
     interval: String,
-    onFutureSelected: (Int) -> Unit,
+    /** Extent of the forecast zone in hours. */
+    rangeHours: Int,
+    /** Forecast cursor in minutes after the anchor (0 = none); moved by ◀ ▶ or by dragging. */
+    cursorMin: Int,
+    /** Unix seconds of the model's anchor (close of the last closed 1h candle). */
+    anchorT: Long,
+    onCursor: (Double) -> Unit,
+    onClearCursor: () -> Unit,
 ) {
     val tm = rememberTextMeasurer()
-    var sel by remember(candles.size, forecasts) { mutableStateOf<Sel?>(null) }
+    var pastSel by remember(candles.size, forecasts) { mutableStateOf<PastSel?>(null) }
+    LaunchedEffect(cursorMin) { if (cursorMin > 0) pastSel = null }
     val n = candles.size
     val fc = forecasts.orEmpty()
-    fun choose(v: Sel?) {
-        sel = v
-        if (v is FutureSel) onFutureSelected(fc[v.k].hours)
+    val rangeMin = rangeHours * 60
+    val sel: Sel? = pastSel ?: if (cursorMin > 0 && fc.isNotEmpty()) FutureSel(cursorMin.toDouble()) else null
+    fun choose(p: Float, w: Float, axisPx: Float, tap: Boolean) {
+        when (val h = hit(p, w, n, fc.isNotEmpty(), rangeMin, axisPx)) {
+            is FutureSel -> { pastSel = null; onCursor(h.minutes) }
+            is PastSel -> { pastSel = h; onClearCursor() }
+            null -> { pastSel = null; if (tap) onClearCursor() }
+        }
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -74,41 +88,58 @@ fun PriceChart(
             Modifier
                 .fillMaxWidth()
                 .height(430.dp)
-                .pointerInput(n, fc) {
-                    detectTapGestures { p -> choose(if (sel != null && p.y > size.height * 0.95f) null else hit(p.x, size.width.toFloat(), n, fc.size, 58.dp.toPx())) }
+                .pointerInput(n, fc, rangeMin, interval) {
+                    detectTapGestures { p ->
+                        if (sel != null && p.y > size.height * 0.95f) { pastSel = null; onClearCursor() }
+                        else choose(p.x, size.width.toFloat(), 58.dp.toPx(), true)
+                    }
                 }
-                .pointerInput(n, fc) {
+                .pointerInput(n, fc, rangeMin, interval) {
                     detectHorizontalDragGestures(
-                        onDragStart = { p -> choose(hit(p.x, size.width.toFloat(), n, fc.size, 58.dp.toPx())) },
-                        onHorizontalDrag = { ch, _ -> choose(hit(ch.position.x, size.width.toFloat(), n, fc.size, 58.dp.toPx())) },
+                        onDragStart = { p -> choose(p.x, size.width.toFloat(), 58.dp.toPx(), false) },
+                        onHorizontalDrag = { ch, _ -> choose(ch.position.x, size.width.toFloat(), 58.dp.toPx(), false) },
                     )
                 },
         ) {
             if (n < 2) return@Canvas
-            drawChart(tm, candles, fc, refPrice, interval, sel)
+            drawChart(tm, candles, fc, refPrice, interval, sel, rangeMin, anchorT)
         }
     }
 }
 
-private fun hit(x: Float, width: Float, n: Int, nf: Int, axisW: Float): Sel? {
+private fun hit(x: Float, width: Float, n: Int, hasForecast: Boolean, rangeMin: Int, axisW: Float): Sel? {
     if (n < 2) return null
     val plotW = width - axisW
-    val pastW = if (nf > 0) plotW * 0.70f else plotW
-    if (nf > 0 && x > pastW + 4f) {
-        var best = 0
-        var bd = Float.MAX_VALUE
-        for (k in 0 until nf) {
-            val d = abs(futureX(k, nf, pastW, plotW) - x)
-            if (d < bd) { bd = d; best = k }
-        }
-        return FutureSel(best)
+    val pastW = if (hasForecast) plotW * 0.70f else plotW
+    if (hasForecast && x > pastW + 4f) {
+        // continuous: any minute of the range; the view model snaps it to the chosen interval
+        return FutureSel(minToValue(x, pastW, plotW, rangeMin))
     }
     val i = ((x / pastW) * (n - 1)).roundToInt().coerceIn(0, n - 1)
     return PastSel(i)
 }
 
-private fun futureX(k: Int, nf: Int, pastW: Float, plotW: Float): Float =
-    pastW + (k + 1) * (plotW - pastW - 8f) / nf
+private fun futureX(minutes: Double, rangeMin: Int, pastW: Float, plotW: Float): Float =
+    pastW + (minutes / rangeMin).toFloat().coerceIn(0f, 1f) * (plotW - pastW - 8f)
+
+private fun minToValue(x: Float, pastW: Float, plotW: Float, rangeMin: Int): Double =
+    ((x - pastW) / (plotW - pastW - 8f)).coerceIn(0f, 1f).toDouble() * rangeMin
+
+private fun spanText(hours: Int): String = when {
+    hours < 72 -> Fmt.hours(hours)
+    hours < 24 * 14 -> "${hours / 24} أيام"
+    hours < 24 * 60 -> "${hours / 24 / 7} أسابيع"
+    else -> "${hours / 24 / 30} أشهر"
+}
+
+fun minutesText(m: Double): String {
+    val mi = m.roundToInt()
+    return when {
+        mi < 60 -> "$mi دقيقة"
+        mi < 1440 -> { val h = mi / 60; val r = mi % 60; if (r == 0) Fmt.hours(h) else "${Fmt.hours(h)} و$r د" }
+        else -> { val d = mi / 1440; val r = (mi % 1440) / 60; if (r == 0) "$d يوم" else "$d يوم و${r}س" }
+    }
+}
 
 private fun DrawScope.drawChart(
     tm: TextMeasurer,
@@ -117,6 +148,8 @@ private fun DrawScope.drawChart(
     refPrice: Double?,
     interval: String,
     sel: Sel?,
+    rangeMin: Int,
+    anchorT: Long,
 ) {
     val n = cc.size
     val axisW = 58.dp.toPx()
@@ -180,33 +213,53 @@ private fun DrawScope.drawChart(
             ref.expectedPrice > anchor -> C.Up
             else -> C.Down
         }
+        val steps = 64
+        val samples = List(steps + 1) { j -> ForecastCurve.at(fc, rangeMin.toDouble() * j / steps)!! }
+        val modelEnd = ForecastCurve.MODEL_MAX_HOURS * 60
         clipRect(pastW, priceTop, plotW, priceBot) {
-            // 80% range band
+            // 80% range band (statistical range beyond 7 days)
             val band = Path()
-            band.moveTo(pastW, y(anchor))
-            fc.forEachIndexed { k, f -> band.lineTo(futureX(k, fc.size, pastW, plotW), y(f.highPrice)) }
-            for (k in fc.indices.reversed()) band.lineTo(futureX(k, fc.size, pastW, plotW), y(fc[k].lowPrice))
+            samples.forEachIndexed { j, p ->
+                val xx = futureX(p.minutes, rangeMin, pastW, plotW)
+                if (j == 0) band.moveTo(xx, y(p.high)) else band.lineTo(xx, y(p.high))
+            }
+            for (j in samples.indices.reversed()) band.lineTo(futureX(samples[j].minutes, rangeMin, pastW, plotW), y(samples[j].low))
             band.close()
             drawPath(band, C.Forecast.copy(alpha = 0.10f))
-            // decorative line through the forecast points
-            val pts = ArrayList<Pair<Double, Double>>()
-            pts += pastW.toDouble() to anchor
-            fc.forEachIndexed { k, f -> pts += futureX(k, fc.size, pastW, plotW).toDouble() to f.expectedPrice }
-            val sigma = abs(fc[0].highPrice - fc[0].lowPrice) / 2.56 / sqrt(14.0) * 0.8
-            val deco = Analysis.decorativePath(pts, sigma, 14, (anchor * 1000).toLong())
+            // expected-price line: only where the model speaks (≤ 7 days)
             val fp = Path()
-            deco.forEachIndexed { i, (px, pv) -> if (i == 0) fp.moveTo(px.toFloat(), y(pv)) else fp.lineTo(px.toFloat(), y(pv)) }
-            val ff = Path().apply { addPath(fp); lineTo(deco.last().first.toFloat(), priceBot); lineTo(pastW, priceBot); close() }
-            drawPath(ff, Brush.verticalGradient(listOf(fColor.copy(alpha = 0.22f), Color.Transparent), priceTop, priceBot))
-            drawPath(fp, fColor, style = Stroke(width = 1.3.dp.toPx(), join = StrokeJoin.Round))
-            fc.forEachIndexed { k, f ->
-                val p = Offset(futureX(k, fc.size, pastW, plotW), y(f.expectedPrice))
-                drawCircle(Color.White, 3.5.dp.toPx(), p)
-                drawCircle(fColor, 3.5.dp.toPx(), p, style = Stroke(1.5.dp.toPx()))
+            var started = false
+            var lastX = pastW
+            for (p in samples) {
+                val pr = p.price ?: break
+                val xx = futureX(p.minutes, rangeMin, pastW, plotW)
+                if (!started) { fp.moveTo(xx, y(pr)); started = true } else fp.lineTo(xx, y(pr))
+                lastX = xx
+            }
+            if (started) {
+                val ff = Path().apply { addPath(fp); lineTo(lastX, priceBot); lineTo(pastW, priceBot); close() }
+                drawPath(ff, Brush.verticalGradient(listOf(fColor.copy(alpha = 0.22f), Color.Transparent), priceTop, priceBot))
+                drawPath(fp, fColor, style = Stroke(width = 1.3.dp.toPx(), join = StrokeJoin.Round))
+            }
+            // beyond the model: dashed flat line at the current price, no direction
+            if (rangeMin > modelEnd) {
+                val x0 = futureX(modelEnd.toDouble(), rangeMin, pastW, plotW)
+                drawLine(C.Muted, Offset(x0, y(anchor)), Offset(plotW, y(anchor)), 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+                drawLine(C.Muted, Offset(x0, priceTop), Offset(x0, priceBot), 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(2f, 6f)))
+            }
+            // real model points (exact horizons inside the range)
+            fc.forEach { f ->
+                if (f.hours * 60 <= rangeMin) {
+                    val pt = Offset(futureX(f.hours * 60.0, rangeMin, pastW, plotW), y(f.expectedPrice))
+                    drawCircle(Color.White, 3.5.dp.toPx(), pt)
+                    drawCircle(fColor, 3.5.dp.toPx(), pt, style = Stroke(1.5.dp.toPx()))
+                }
             }
         }
         text(tm, "التوقع", pastW + 4.dp.toPx(), priceTop, TextStyle(fontSize = 10.sp, color = C.Forecast, fontWeight = FontWeight.Bold))
-        text(tm, "التعرجات شكلية · التوقع عند ○", pastW + 4.dp.toPx(), priceTop + 13.dp.toPx(), TextStyle(fontSize = 8.sp, color = C.Muted))
+        val note = if (rangeMin > ForecastCurve.MODEL_MAX_HOURS * 60) "○ نقاط النموذج · بعد 7 أيام: نطاق فقط" else "○ = نقاط النموذج الحقيقية"
+        text(tm, note, pastW + 4.dp.toPx(), priceTop + 13.dp.toPx(), TextStyle(fontSize = 8.sp, color = C.Muted))
+        text(tm, "+" + spanText(rangeMin / 60), plotW - 10.dp.toPx(), macdBot + 6.dp.toPx(), TextStyle(fontSize = 9.sp, color = C.Forecast), alignEnd = true)
     }
 
     // current price tag
@@ -278,21 +331,47 @@ private fun DrawScope.drawChart(
             )
             tooltip(tm, Fmt.time(k.t, if (pat == "yy/MM/dd") "yyyy/MM/dd" else "yyyy/MM/dd HH:mm"), rows, xx, plotW)
         }
-        is FutureSel -> {
-            val f = fc[sel.k.coerceIn(0, fc.size - 1)]
-            val xx = futureX(sel.k, fc.size, pastW, plotW); val yy = y(f.expectedPrice)
+            is FutureSel -> {
+            val pt = ForecastCurve.at(fc, sel.minutes) ?: return
+            val xx = futureX(sel.minutes, rangeMin, pastW, plotW)
+            val yv = pt.price ?: fc[0].priceNow
+            val yy = y(yv)
             crosshair(xx, yy, plotW, macdBot)
-            priceTag(tm, Fmt.price(f.expectedPrice), Fmt.pct(f.expectedChangePct), yy, W, axisW, C.Text)
-            val p = Predictor.percents(f.pDown, f.pSide, f.pUp)
-            val rows = listOf(
-                "السعر المتوقع" to (Fmt.price(f.expectedPrice) to C.Text),
-                "التغير المتوقع" to (Fmt.pct(f.expectedChangePct) to changeColor(f.expectedChangePct)),
-                "أعلى محتمل (80%)" to (Fmt.price(f.highPrice) to C.Text),
-                "أدنى محتمل (80%)" to (Fmt.price(f.lowPrice) to C.Text),
-                "صعود" to ("${p[2]}%" to C.Up), "جانبي" to ("${p[1]}%" to C.Side), "هبوط" to ("${p[0]}%" to C.Down),
-                "دقة توقعات مشابهة" to (confidenceText(f) to C.Text),
-            )
-            tooltip(tm, "بعد ${Fmt.hours(f.hours)}", rows, xx, plotW)
+            val clock = Fmt.time(anchorT + (sel.minutes * 60).toLong(), "MM/dd HH:mm")
+            val title = "بعد ${minutesText(sel.minutes)}"
+            if (pt.kind == CurveKind.RANGE_ONLY) {
+                priceTag(tm, Fmt.price(yv), null, yy, W, axisW, C.Muted)
+                val rows = listOf(
+                    "الوقت" to (clock to C.Text),
+                    "أعلى محتمل (80%)" to (Fmt.price(pt.high) to C.Text),
+                    "أدنى محتمل (80%)" to (Fmt.price(pt.low) to C.Text),
+                    "اتجاه / سعر متوقع" to ("لا يوجد" to C.Muted),
+                    "النوع" to ("نطاق إحصائي فقط" to C.WarnText),
+                    "السبب" to ("أبعد من 7 أيام" to C.Muted),
+                )
+                tooltip(tm, title, rows, xx, plotW)
+            } else {
+                val price = pt.price ?: yv
+                val chg = pt.changePct ?: 0.0
+                priceTag(tm, Fmt.price(price), Fmt.pct(chg), yy, W, axisW, C.Text)
+                val p = Predictor.percents(pt.pDown ?: 0.0, pt.pSide ?: 0.0, pt.pUp ?: 0.0)
+                val rows = ArrayList<Pair<String, Pair<String, Color>>>()
+                rows += "الوقت" to (clock to C.Text)
+                rows += "السعر المتوقع" to (Fmt.price(price) to C.Text)
+                rows += "التغير المتوقع" to (Fmt.pct(chg) to changeColor(chg))
+                rows += "أعلى محتمل (80%)" to (Fmt.price(pt.high) to C.Text)
+                rows += "أدنى محتمل (80%)" to (Fmt.price(pt.low) to C.Text)
+                rows += "صعود" to ("${p[2]}%" to C.Up)
+                rows += "جانبي" to ("${p[1]}%" to C.Side)
+                rows += "هبوط" to ("${p[0]}%" to C.Down)
+                if (pt.kind == CurveKind.MODEL) {
+                    val f = fc.first { kotlin.math.abs(it.hours * 60.0 - sel.minutes) < 0.5 }
+                    rows += "دقة توقعات مشابهة" to (confidenceText(f) to C.Text)
+                } else {
+                    rows += "النوع" to ("مستنبط بين نقطتين" to C.WarnText)
+                }
+                tooltip(tm, title, rows, xx, plotW)
+            }
         }
         null -> {}
     }
@@ -318,7 +397,7 @@ private fun DrawScope.priceTag(tm: TextMeasurer, a: String, b: String?, y: Float
 }
 
 private fun DrawScope.tooltip(tm: TextMeasurer, title: String, rows: List<Pair<String, Pair<String, Color>>>, atX: Float, plotW: Float) {
-    val w = 172.dp.toPx()
+    val w = 188.dp.toPx()
     val lh = 15.dp.toPx()
     val h = 26.dp.toPx() + rows.size * lh
     val left = if (atX < plotW / 2) plotW - w - 4.dp.toPx() else 4.dp.toPx()

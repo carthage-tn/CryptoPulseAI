@@ -77,7 +77,7 @@ class MarketViewModel(app: Application) : AndroidViewModel(app) {
         loop = viewModelScope.launch {
             while (isActive) {
                 refresh()
-                delay(15_000)
+                delay(3_000)
             }
         }
     }
@@ -278,7 +278,11 @@ data class DetailState(
     val forecast: ForecastResult? = null,
     val forecastLoading: Boolean = true,
     val forecastError: String? = null,
-    val selectedHours: Int = 3,
+    /** Extent of the forecast zone in hours (chips: 1h … 6 months). */
+    val selectedHours: Int = 24,
+    /** Forecast cursor, minutes after the model's anchor; 0 = no cursor. Moves by the chart interval. */
+    val cursorMin: Int = 0,
+    val live: Boolean = false,
     val tab: Int = 0,
     val info: CoinInfo? = null,
     val infoState: String? = null,
@@ -311,22 +315,44 @@ class DetailViewModel(app: Application, private val base: String) : AndroidViewM
         if (System.currentTimeMillis() - forecastAt > 5 * 60_000 && !_s.value.forecastLoading) loadForecast()
         if (loop?.isActive == true) return
         loop = viewModelScope.launch {
+            var n = 0
             while (isActive) {
-                loadLive()
-                delay(10_000)
+                // price every ~2 s (small request); candles every ~10 s (or at once when empty)
+                if (n % 5 == 0 || _s.value.chart.isEmpty()) loadLive() else tickLive()
+                n++
+                delay(2_000)
             }
         }
     }
 
-    fun stop() { loop?.cancel() }
+    fun stop() { loop?.cancel(); _s.update { it.copy(live = false) } }
+
+    /** Light poll: only the ticker; the last candle's close follows the live price. */
+    private suspend fun tickLive() {
+        try {
+            val (t, f) = repo.gate.ticker(base)
+            if (t == null) return
+            _s.update { st ->
+                val ch = st.chart
+                val patched = if (ch.isEmpty() || t.last.isNaN() || t.last <= 0) ch else {
+                    val l = ch.last()
+                    val k = l.c
+                    ch.dropLast(1) + l.copy(c = k.copy(c = t.last, h = maxOf(k.h, t.last), l = minOf(k.l, t.last)))
+                }
+                st.copy(ticker = t, chart = patched, live = !f.fromCache, fromCache = f.fromCache)
+            }
+        } catch (e: Exception) {
+            _s.update { it.copy(live = false) }
+        }
+    }
 
     private suspend fun loadLive() {
         try {
             val (t, f) = repo.gate.ticker(base)
             val ch = repo.gate.candles(base, apiInterval(_s.value.interval), 200)
-            _s.update { it.copy(ticker = t, chart = ch, chartError = null, fromCache = f.fromCache) }
+            _s.update { it.copy(ticker = t, chart = ch, chartError = null, fromCache = f.fromCache, live = !f.fromCache) }
         } catch (e: Exception) {
-            _s.update { it.copy(chartError = errorText(e)) }
+            _s.update { it.copy(chartError = errorText(e), live = false) }
         }
     }
 
@@ -346,11 +372,31 @@ class DetailViewModel(app: Application, private val base: String) : AndroidViewM
     }
 
     fun setInterval(i: String) {
-        _s.update { it.copy(interval = i, chart = emptyList()) }
+        _s.update {
+            val c = if (it.cursorMin > 0) com.cryptopulse.ai.engine.ForecastCurve.snap(it.cursorMin.toDouble(), com.cryptopulse.ai.engine.ForecastCurve.stepMinutes(i), it.selectedHours * 60) else 0
+            it.copy(interval = i, chart = emptyList(), cursorMin = c)
+        }
         viewModelScope.launch { loadLive() }
     }
 
-    fun selectHours(h: Int) = _s.update { it.copy(selectedHours = h) }
+    /** Chooses the extent of the forecast zone; the cursor jumps to its end. */
+    fun selectHours(h: Int) = _s.update { it.copy(selectedHours = h, cursorMin = h * 60) }
+
+    /** Finger drag/tap on the zone: snaps to the interval step. */
+    fun setCursor(minutes: Double) = _s.update {
+        val step = com.cryptopulse.ai.engine.ForecastCurve.stepMinutes(it.interval)
+        it.copy(cursorMin = com.cryptopulse.ai.engine.ForecastCurve.snap(minutes, step, it.selectedHours * 60))
+    }
+
+    fun clearCursor() = _s.update { it.copy(cursorMin = 0) }
+
+    /** ◀ ▶ buttons: exactly one interval step. */
+    fun step(dir: Int) = _s.update {
+        val step = com.cryptopulse.ai.engine.ForecastCurve.stepMinutes(it.interval)
+        val max = it.selectedHours * 60
+        val next = if (it.cursorMin == 0) (if (dir > 0) step else max) else it.cursorMin + dir * step
+        it.copy(cursorMin = if (next < step) 0 else minOf(next, max).let { v -> if (v >= max) max else v })
+    }
 
     fun setTab(t: Int) {
         _s.update { it.copy(tab = t) }
