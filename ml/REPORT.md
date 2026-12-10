@@ -1,8 +1,8 @@
 # Crypto Pulse AI — تقرير الاختبار (Walk-forward)
 
-تاريخ التدريب: 2026-12-10 22:29 UTC  
+تاريخ التدريب: 2026-12-10 22:55 UTC  
 العملات: ADA, APT, ARB, ATOM, AVAX, BNB, BTC, DOGE, DOT, ETH, FIL, LINK, LTC, NEAR, OP, PEIPEI, PEPE, SAND, SHIB, SOL, SUI, TRX, UNI, XRP  
-الطريقة: HistGradientBoosting (LightGBM-style GBDT), pooled coins, purged expanding walk-forward, 5 folds
+الطريقة: HistGradientBoosting (LightGBM-style GBDT), pooled coins, purged expanding walk-forward, 5 folds; 39 features incl. perpetual funding (coins with funding: ADA, APT, ARB, ATOM, AVAX, BNB, BTC, DOGE, DOT, ETH, FIL, LINK, LTC, NEAR, OP, PEPE, SAND, SHIB, SOL, SUI, TRX, UNI, XRP)
 
 | المدة | الدقة | خط الأساس | يتفوّق؟ | عدد الاختبارات | تغطية المدى 80% |
 |---|---|---|---|---|---|
