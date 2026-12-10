@@ -1,0 +1,9 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+ml/data/
+__pycache__/
+app/src/main/assets/model.txt
+app/src/main/assets/metrics.json
