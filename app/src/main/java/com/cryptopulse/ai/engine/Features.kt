@@ -31,7 +31,11 @@ object Features {
         "d_hi48", "d_lo48", "d_hi168", "d_lo168",
         "btc_r1", "btc_r6", "btc_r24", "btc_rsi", "corr72",
         "hour_sin", "hour_cos",
+        "fund_last", "fund_avg3", "fund_chg", "has_fund",
     )
+
+    /** Funding older than this (seconds) before the candle close counts as missing. Mirrors FUND_MAX_AGE. */
+    const val FUND_MAX_AGE = 10L * 3600L
 
     /** Mirror of fill_gaps: missing hours become flat candles at the previous close, volume 0. */
     fun fillGaps(sorted: List<Candle>): List<Candle> {
@@ -54,7 +58,11 @@ object Features {
     }
 
     /** Builds features for every candle. Rows in the warm-up period contain NaN. */
-    fun build(candles: List<Candle>, btcCloseByT: Map<Long, Double>): Array<DoubleArray> {
+    fun build(
+        candles: List<Candle>,
+        btcCloseByT: Map<Long, Double>,
+        fund: List<Pair<Long, Double>> = emptyList(),
+    ): Array<DoubleArray> {
         val n = candles.size
         val t = LongArray(n) { candles[it].t }
         val h = DoubleArray(n) { candles[it].h }
@@ -79,6 +87,11 @@ object Features {
             if (!bc[i].isNaN() && !bc[i - 1].isNaN()) br[i] = ln(bc[i] / bc[i - 1])
         }
         val bRsi = rsiAligned(bc)
+
+        // Funding settlements (ascending). Only those at or before the candle close are used.
+        val fts = LongArray(fund.size) { fund[it].first }
+        val fsc = DoubleArray(fund.size) { fund[it].second * 1e4 }
+        var fp = 0
 
         val rows = Array(n) { DoubleArray(NAMES.size) { Double.NaN } }
         for (i in 0 until n) {
@@ -138,6 +151,17 @@ object Features {
             val hour = Math.floorMod(t[i] / 3600, 24L).toDouble()
             f[33] = sin(2.0 * PI * hour / 24.0)
             f[34] = cos(2.0 * PI * hour / 24.0)
+
+            val closeT = t[i] + 3600L
+            while (fp < fts.size && fts[fp] <= closeT) fp++
+            if (fp >= 3 && closeT - fts[fp - 1] <= FUND_MAX_AGE) {
+                f[35] = fsc[fp - 1]
+                f[36] = (fsc[fp - 3] + fsc[fp - 2] + fsc[fp - 1]) / 3.0
+                f[37] = fsc[fp - 1] - fsc[fp - 2]
+                f[38] = 1.0
+            } else {
+                f[35] = 0.0; f[36] = 0.0; f[37] = 0.0; f[38] = 0.0
+            }
         }
         return rows
     }

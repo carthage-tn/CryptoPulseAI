@@ -72,3 +72,27 @@ def candles_1h(pair, max_points=10000):
         to = frm - 3600
         time.sleep(0.15)
     return [got[k] for k in sorted(got)]
+
+
+def funding_history(base, limit=1000):
+    """
+    Perpetual funding settlements for BASE_USDT, ascending: list of (unix_time, rate).
+    Returns [] when the coin has no USDT perpetual on Gate.io (or the call fails): such
+    coins are simply trained without funding information (has_fund = 0).
+    """
+    for host in HOSTS:
+        url = "%s/futures/usdt/funding_rate?contract=%s_USDT&limit=%d" % (host, base, limit)
+        for a in range(3):
+            try:
+                req = urllib.request.Request(url, headers=UA)
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    rows = json.loads(r.read().decode())
+                out = sorted((int(x["t"]), float(x["r"])) for x in rows)
+                return out
+            except urllib.error.HTTPError as e:
+                if 400 <= e.code < 500 and e.code != 429:
+                    return []
+                time.sleep(1.5 * (a + 1))
+            except Exception:
+                time.sleep(1.5 * (a + 1))
+    return []

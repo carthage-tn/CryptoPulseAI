@@ -147,9 +147,14 @@ object Predictor {
      * so forecasts are anchored to data the model actually saw.
      * Returns null when there is not enough history.
      */
-    fun predict(model: PredictionModel, candles: List<Candle>, btcCloseByT: Map<Long, Double>): List<Forecast>? {
+    fun predict(
+        model: PredictionModel,
+        candles: List<Candle>,
+        btcCloseByT: Map<Long, Double>,
+        fund: List<Pair<Long, Double>> = emptyList(),
+    ): List<Forecast>? {
         if (candles.size < Features.MIN_CANDLES) return null
-        val rows = Features.build(candles, btcCloseByT)
+        val rows = Features.build(candles, btcCloseByT, fund)
         val x = rows.last()
         if (!Features.rowOk(x)) return null
         val price = candles.last().c

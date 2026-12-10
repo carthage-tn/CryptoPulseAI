@@ -1,6 +1,6 @@
 CPAI-MODEL 1
 trained parity
-features 35 r1 r3 r6 r12 r24 r72 rsi14 macd macd_sig macd_hist d_ema20 d_ema50 d_ema200 ema20_slope5 ema50_slope10 bb_pctb bb_width atr14 stoch14 vol24 vol72 vol_ratio vratio20 vtrend d_hi48 d_lo48 d_hi168 d_lo168 btc_r1 btc_r6 btc_r24 btc_rsi corr72 hour_sin hour_cos
+features 39 r1 r3 r6 r12 r24 r72 rsi14 macd macd_sig macd_hist d_ema20 d_ema50 d_ema200 ema20_slope5 ema50_slope10 bb_pctb bb_width atr14 stoch14 vol24 vol72 vol_ratio vratio20 vtrend d_hi48 d_lo48 d_hi168 d_lo168 btc_r1 btc_r6 btc_r24 btc_rsi corr72 hour_sin hour_cos fund_last fund_avg3 fund_chg has_fund
 horizons 7
 horizon 1
 baseline 0.5355515356812532 -0.9951941081771819 0.4596425724959288

@@ -92,6 +92,7 @@ class Repository(private val context: Context) {
     suspend fun forecast(base: String, log: Boolean = true): ForecastResult {
         val candles = hourly(base)
         val btc = if (base == "BTC") candles.associate { it.t to it.c } else btcMap()
+        val fund = gate.funding(base)
         val signals = withContext(Dispatchers.Default) { Analysis.signals(candles, btc) }
         val lastT = candles.lastOrNull()?.t ?: 0L
         val m = model()
@@ -100,7 +101,7 @@ class Repository(private val context: Context) {
             return ForecastResult(null, "تاريخ العملة قصير (${candles.size} ساعة). يلزم ${Features.MIN_CANDLES} ساعة على الأقل.",
                 lastT, candles.size, signals, candles)
         }
-        val fc = withContext(Dispatchers.Default) { Predictor.predict(m, candles, btc) }
+        val fc = withContext(Dispatchers.Default) { Predictor.predict(m, candles, btc, fund) }
             ?: return ForecastResult(null, "بيانات ناقصة لحساب المؤشرات (مثلاً غياب بيانات BTC لنفس الساعات).",
                 lastT, candles.size, signals, candles)
         if (log) withContext(Dispatchers.IO) {

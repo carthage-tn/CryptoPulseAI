@@ -99,6 +99,22 @@ class GateApi(private val net: Net) {
         return parseCandles(f.text)
     }
 
+    /**
+     * Latest perpetual funding settlements for BASE_USDT, ascending (unix seconds, rate).
+     * Empty when the coin has no perpetual or the call fails: the model then runs with has_fund = 0,
+     * exactly as it was trained for such coins.
+     */
+    suspend fun funding(base: String): List<Pair<Long, Double>> = runCatching {
+        val arr = JSONArray(net.get("$host/futures/usdt/funding_rate?contract=${base}_USDT&limit=30").text)
+        val out = ArrayList<Pair<Long, Double>>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            out += o.getLong("t") to o.getString("r").toDouble()
+        }
+        out.sortBy { it.first }
+        out as List<Pair<Long, Double>>
+    }.getOrDefault(emptyList())
+
     /** Candles in a time range (unix seconds), max 1000 points. */
     suspend fun candlesRange(base: String, interval: String, from: Long, to: Long): List<ChartCandle> {
         val f = net.get("$host/spot/candlesticks?currency_pair=${base}_USDT&interval=$interval&from=$from&to=$to", allowCache = false)

@@ -32,8 +32,20 @@ def main():
     btc_f = E.fill_gaps(btc_raw)
     btc_map = {cd[0]: cd[4] for cd in btc_f}
     cols = list(zip(*coin_f))
+    # funding settlements every 8h, starting mid-way (so has_fund flips 0 -> 1), with one 20h hole
+    frng = np.random.default_rng(11)
+    f0 = coin_f[300][0] // 28800 * 28800
+    fund = []
+    for k in range(0, (coin_f[-1][0] - f0) // 28800 + 2):
+        ts = f0 + 28800 * k
+        if 60 <= k <= 62:
+            continue
+        fund.append((int(ts), float(frng.normal(0.0001, 0.0002))))
+    with open(os.path.join(OUT, "funding.csv"), "w") as fh:
+        for ts, r in fund:
+            fh.write("%d,%s\n" % (ts, repr(r)))
     rows = E.build_features(list(cols[0]), list(cols[1]), list(cols[2]), list(cols[3]),
-                            list(cols[4]), list(cols[5]), btc_map)
+                            list(cols[4]), list(cols[5]), btc_map, fund)
     with open(os.path.join(OUT, "features.csv"), "w") as fh:
         fh.write("%d\n" % len(rows))
         for f in rows:

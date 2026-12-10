@@ -25,6 +25,7 @@ import engine as E  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "app", "src", "main", "assets")
+FUNDING = {}      # coin -> ascending [(unix_time, funding_rate)], filled by load_real
 
 # The app's home list + liquid coins, so one model learns general behaviour.
 COINS = ["BTC", "ETH", "SOL", "SWEAT", "PEIPEI", "SAND", "LCAT", "WING",
@@ -66,6 +67,12 @@ def load_real(cache_dir):
             log("skip", coin, "only", len(cds), "candles")
             continue
         series[coin] = E.fill_gaps(cds)
+        fh = gate.funding_history(coin)
+        if len(fh) >= 3:
+            FUNDING[coin] = fh
+            log(coin, "funding settlements:", len(fh))
+        else:
+            log(coin, "no funding history (no perpetual): trained without funding")
         log(coin, len(series[coin]), "candles",
             dt.datetime.fromtimestamp(series[coin][0][0], dt.timezone.utc).date(), "->",
             dt.datetime.fromtimestamp(series[coin][-1][0], dt.timezone.utc).date())
@@ -110,7 +117,7 @@ def build_samples(series):
         ll = [x[3] for x in cds]
         c = [x[4] for x in cds]
         v = [x[5] for x in cds]
-        rows = E.build_features(t, o, hh, ll, c, v, btc_map)
+        rows = E.build_features(t, o, hh, ll, c, v, btc_map, FUNDING.get(coin))
         for h in E.HORIZONS:
             stride = max(1, h // 4)
             d = per_h[h]
@@ -229,7 +236,8 @@ def main():
     blocks, metrics = [], {"horizons": [], "coins_used": sorted(series), "synthetic": a.synthetic,
                            "trained": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
                            "method": "HistGradientBoosting (LightGBM-style GBDT), pooled coins, "
-                                     "purged expanding walk-forward, %d folds" % FOLDS}
+                                     "purged expanding walk-forward, %d folds; %d features incl. perpetual funding (coins with funding: %s)"
+                                     % (FOLDS, len(E.FEATURES), ", ".join(sorted(FUNDING)) or "none")}
     for h in E.HORIZONS:
         d = samples[h]
         log("horizon", h, "samples", len(d["y"]))

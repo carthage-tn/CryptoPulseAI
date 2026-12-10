@@ -26,7 +26,9 @@ FEATURES = [
     "d_hi48", "d_lo48", "d_hi168", "d_lo168",
     "btc_r1", "btc_r6", "btc_r24", "btc_rsi", "corr72",
     "hour_sin", "hour_cos",
+    "fund_last", "fund_avg3", "fund_chg", "has_fund",
 ]
+FUND_MAX_AGE = 10 * 3600     # funding older than this (s) before the candle close counts as missing
 NAN = float("nan")
 
 
@@ -172,10 +174,13 @@ def fill_gaps(candles):
 
 
 # ------------------------------------------------------------------ features
-def build_features(t, o, h, l, c, v, btc_close_by_t):
+def build_features(t, o, h, l, c, v, btc_close_by_t, fund=None):
     """
     t: list[int] open time (unix seconds, UTC) of closed 1h candles, ascending.
     btc_close_by_t: dict {t: BTC close}. For BTC itself pass its own closes.
+    fund: ascending list of (unix_time, funding_rate) from Gate futures, or None when the coin
+    has no perpetual. Only settlements at or before the candle close are used (no look-ahead).
+    The 4 funding features are never NaN: no/old data -> zeros with has_fund = 0.
     Returns list of rows (list[float]); a row may contain NaN during warm-up.
     """
     n = len(c)
@@ -195,6 +200,11 @@ def build_features(t, o, h, l, c, v, btc_close_by_t):
     # BTC RSI on the BTC closes aligned to this coin (computed on the BTC
     # series only where it is continuous from the start of the window).
     b_rsi = _rsi_aligned(bc)
+
+    fund = fund or []
+    fts = [x[0] for x in fund]
+    fsc = [x[1] * 1e4 for x in fund]          # basis points per settlement
+    fp = 0
 
     rows = []
     for i in range(n):
@@ -255,6 +265,18 @@ def build_features(t, o, h, l, c, v, btc_close_by_t):
         hour = (t[i] // 3600) % 24
         f[33] = math.sin(2.0 * math.pi * hour / 24.0)
         f[34] = math.cos(2.0 * math.pi * hour / 24.0)
+
+        close_t = t[i] + 3600
+        while fp < len(fts) and fts[fp] <= close_t:
+            fp += 1
+        if fp >= 3 and close_t - fts[fp - 1] <= FUND_MAX_AGE:
+            f[35] = fsc[fp - 1]
+            f[36] = (fsc[fp - 3] + fsc[fp - 2] + fsc[fp - 1]) / 3.0
+            f[37] = fsc[fp - 1] - fsc[fp - 2]
+            f[38] = 1.0
+        else:
+            f[35] = f[36] = f[37] = 0.0
+            f[38] = 0.0
         rows.append(f)
     return rows
 

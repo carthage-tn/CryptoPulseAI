@@ -8,7 +8,7 @@ import kotlin.math.max
 
 /**
  * Proves the phone computes exactly what ml/engine.py computes:
- * same gap filling, same 35 features, same tree probabilities.
+ * same gap filling, same 39 features, same tree probabilities.
  * Data files come from ml/make_parity.py.
  */
 class EngineParityTest {
@@ -34,10 +34,16 @@ class EngineParityTest {
         return Features.fillGaps(coin) to btcMap
     }
 
+    private fun loadFunding(): List<Pair<Long, Double>> =
+        res("funding.csv").lines().filter { it.isNotBlank() }.map {
+            val p = it.split(',')
+            p[0].toLong() to p[1].toDouble()
+        }
+
     @Test
     fun featuresMatchPython() {
         val (candles, btc) = load()
-        val rows = Features.build(candles, btc)
+        val rows = Features.build(candles, btc, loadFunding())
         val lines = res("features.csv").lines().filter { it.isNotBlank() }
         assertEquals(lines[0].toInt(), rows.size)
         var checked = 0
@@ -54,7 +60,7 @@ class EngineParityTest {
     @Test
     fun probabilitiesMatchPython() {
         val (candles, btc) = load()
-        val rows = Features.build(candles, btc)
+        val rows = Features.build(candles, btc, loadFunding())
         val model = PredictionModel.parse(res("model.txt"))
         var checked = 0
         for (line in res("proba.csv").lines()) {
