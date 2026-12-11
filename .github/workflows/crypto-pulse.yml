@@ -73,4 +73,77 @@ jobs:
           python-version: "3.12"
       - name: Install
         run: pip install numpy scikit-learn==1.9.1
-      - name: Self-test (no leakage on random data, detects
+      - name: Self-test (no leakage on random data, detects a planted signal)
+        run: python ml/selftest.py
+      - name: Train on real Gate.io data with walk-forward validation
+        run: python ml/train.py
+      - name: Show report
+        run: cat ml/REPORT.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Save report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ml/REPORT.md
+          git commit -q -m "Model report $(date -u +%F)" || true
+          git pull -q --rebase && git push || true
+      - name: Package model
+        run: cd app/src/main/assets && zip -q /tmp/model.zip model.txt metrics.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: model
+          path: /tmp/model.zip
+
+  build:
+    needs: [unpack, train]
+    if: always() && needs.unpack.result == 'success' && (needs.train.result == 'success' || needs.train.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - name: Get the model (fresh from training, else from the last release)
+        if: needs.train.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: model
+          path: /tmp/m
+      - name: Previous model
+        if: needs.train.result != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$MODEL_TAG" --repo "${{ github.repository }}" --pattern model.zip -D /tmp/m || echo "No model yet."
+      - name: Put model in the app
+        run: |
+          mkdir -p app/src/main/assets
+          if [ -f /tmp/m/model.zip ]; then unzip -o -q /tmp/m/model.zip -d app/src/main/assets; fi
+          ls -la app/src/main/assets
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Unit tests (Python/Kotlin engine parity) + build APK
+        run: gradle --no-daemon testReleaseUnitTest assembleRelease
+      - name: Name the APK
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk CryptoPulseAI.apk
+          if [ -f /tmp/m/model.zip ]; then cp /tmp/m/model.zip model.zip; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CryptoPulseAI-apk
+          path: CryptoPulseAI.apk
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Crypto Pulse AI 1.0.${{ github.run_number }}
+          make_latest: "true"
+          body: |
+            Download CryptoPulseAI.apk and install it on your phone.
+            Accuracy report: ml/REPORT.md
+          files: |
+            CryptoPulseAI.apk
+            model.zip
