@@ -40,6 +40,59 @@ TICKERS = [
     "FCX", "NEM", "TSLA", "PYPL", "UBER", "MO", "PM", "CL", "KMB", "GIS", "ADP", "SPGI", "ICE", "CME", "ZTS",
 ]
 
+
+# ---- regions: one model per market, each compared against ITS OWN market index ------------------
+# "us" is the original model and keeps its file names (model.txt / metrics.json) so nothing changes there.
+EUROPE = [
+    "ASML.AS", "SAP.DE", "MC.PA", "SIE.DE", "OR.PA", "AIR.PA", "NESN.SW", "AZN.L", "SHEL.L", "HSBA.L", "TTE.PA",
+    "SAN.PA", "BNP.PA", "ALV.DE", "DTE.DE", "BAS.DE", "BAYN.DE", "BMW.DE", "MBG.DE", "VOW3.DE", "ADS.DE", "IFX.DE",
+    "MUV2.DE", "ENEL.MI", "ISP.MI", "UCG.MI", "ENI.MI", "IBE.MC", "SAN.MC", "BBVA.MC", "ITX.MC", "TEF.MC", "REP.MC",
+    "ABI.BR", "INGA.AS", "PHIA.AS", "HEIA.AS", "AD.AS", "RMS.PA", "CS.PA", "DG.PA", "EL.PA", "KER.PA", "SU.PA",
+    "GLE.PA", "ORA.PA", "RI.PA", "CAP.PA", "ROG.SW", "NOVN.SW", "UBSG.SW", "ZURN.SW", "ABBN.SW", "GSK.L", "BP.L",
+    "ULVR.L", "DGE.L", "RIO.L", "BARC.L", "LLOY.L", "VOD.L", "BATS.L", "NOVO-B.CO", "VOLV-B.ST", "ERIC-B.ST",
+]
+GULF = [
+    "2222.SR", "1120.SR", "1180.SR", "1150.SR", "1010.SR", "1050.SR", "1060.SR", "1140.SR", "1210.SR", "1211.SR",
+    "2010.SR", "2020.SR", "2050.SR", "2060.SR", "2080.SR", "2082.SR", "2280.SR", "2290.SR", "2310.SR", "2330.SR",
+    "2350.SR", "3010.SR", "3020.SR", "3030.SR", "3040.SR", "4002.SR", "4003.SR", "4013.SR", "4030.SR", "4050.SR",
+    "4061.SR", "4190.SR", "4200.SR", "4240.SR", "5110.SR", "7010.SR", "7020.SR", "7030.SR", "8010.SR", "8210.SR",
+]
+ASIA = [
+    "7203.T", "6758.T", "9984.T", "6861.T", "8306.T", "9432.T", "6501.T", "7974.T", "8035.T", "4063.T", "6098.T",
+    "9983.T", "4502.T", "6367.T", "7267.T", "8058.T", "8031.T", "2914.T", "4519.T", "6902.T",
+    "0700.HK", "9988.HK", "0005.HK", "0941.HK", "1299.HK", "0388.HK", "2318.HK", "0939.HK", "1398.HK", "3690.HK",
+    "1810.HK", "0883.HK", "0857.HK", "0001.HK", "0016.HK",
+    "RELIANCE.NS", "TCS.NS", "HDFCBANK.NS", "INFY.NS", "ICICIBANK.NS", "HINDUNILVR.NS", "ITC.NS", "SBIN.NS",
+    "BHARTIARTL.NS", "KOTAKBANK.NS", "LT.NS", "AXISBANK.NS", "MARUTI.NS", "ASIANPAINT.NS", "TITAN.NS", "WIPRO.NS",
+    "ONGC.NS", "NTPC.NS", "SUNPHARMA.NS",
+    "005930.KS", "000660.KS", "035420.KS", "051910.KS", "005380.KS", "006400.KS", "035720.KS", "105560.KS",
+]
+AFRICA = [
+    "NPN.JO", "SBK.JO", "FSR.JO", "MTN.JO", "SOL.JO", "AGL.JO", "CFR.JO", "SHP.JO", "BVT.JO", "IMP.JO", "GFI.JO",
+    "ANG.JO", "SLM.JO", "VOD.JO", "REM.JO", "NED.JO", "ABG.JO", "DSY.JO", "APN.JO", "GLN.JO", "EXX.JO",
+    "COMI.CA", "EAST.CA", "TMGH.CA", "SWDY.CA", "ORWE.CA", "HRHO.CA", "ETEL.CA", "ABUK.CA", "EFIH.CA",
+]
+# bench: ticker suffix -> market index ("" = default). Index symbols are Yahoo Finance symbols.
+REGIONS = {
+    "us": dict(tickers=TICKERS, bench={"": "SPY"}, min_symbols=30, model="model.txt", metrics="metrics.json"),
+    "europe": dict(tickers=EUROPE, bench={"": "^STOXX50E"}, min_symbols=25, model="model_europe.txt", metrics="metrics_europe.json"),
+    "gulf": dict(tickers=GULF, bench={"": "^TASI.SR"}, min_symbols=12, model="model_gulf.txt", metrics="metrics_gulf.json"),
+    "asia": dict(tickers=ASIA, bench={".T": "^N225", ".HK": "^HSI", ".NS": "^NSEI", ".KS": "^KS11"},
+                 min_symbols=25, model="model_asia.txt", metrics="metrics_asia.json"),
+    "africa": dict(tickers=AFRICA, bench={".JO": "^J203.JO", ".CA": "^CASE30"},
+                   min_symbols=10, model="model_africa.txt", metrics="metrics_africa.json"),
+}
+
+
+def bench_of(region, sym):
+    """The market index a stock is compared against (longest matching suffix wins)."""
+    b = REGIONS[region]["bench"]
+    for suf in sorted((k for k in b if k), key=len, reverse=True):
+        if sym.endswith(suf):
+            return b[suf]
+    return b[""] if "" in b else None
+
+
 PARAMS = dict(max_iter=150, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=150,
               l2_regularization=1.0, early_stopping=False, random_state=7)
 FOLDS = 5
@@ -51,16 +104,18 @@ def log(*a):
 
 
 # ---------------------------------------------------------------- data
-def load_real(cache_dir):
+def load_real(cache_dir, region="us"):
     import yahoo
+    cfg = REGIONS[region]
     series = {}
-    for sym in [MARKET] + TICKERS:
+    benches = sorted({bench_of(region, t) for t in cfg["tickers"] if bench_of(region, t)})
+    for sym in benches + cfg["tickers"]:
         try:
             bars = yahoo.daily(sym)
         except yahoo.DataError as e:
             log("skip", sym, e)
             continue
-        if len(bars) < 1500:
+        if len(bars) < (1000 if sym in benches else 1500):
             log("skip", sym, "only", len(bars), "bars",
                 dt.datetime.fromtimestamp(bars[0][0], dt.timezone.utc).date() if bars else "-", "->",
                 dt.datetime.fromtimestamp(bars[-1][0], dt.timezone.utc).date() if bars else "-")
@@ -70,10 +125,15 @@ def load_real(cache_dir):
             dt.datetime.fromtimestamp(bars[0][0], dt.timezone.utc).date(), "->",
             dt.datetime.fromtimestamp(bars[-1][0], dt.timezone.utc).date())
         time.sleep(0.3)
-    if MARKET not in series:
-        raise SystemExit("%s data is required (Yahoo Finance not reachable?)" % MARKET)
-    if len(series) < 30:
-        raise SystemExit("only %d symbols downloaded; refusing to train on so little data" % len(series))
+    # drop stocks whose market index could not be downloaded
+    for t in cfg["tickers"]:
+        if t in series and bench_of(region, t) not in series:
+            log("drop", t, "(its index %s is missing)" % bench_of(region, t))
+            del series[t]
+    n_stocks = len([t for t in cfg["tickers"] if t in series])
+    if n_stocks < cfg["min_symbols"]:
+        raise SystemExit("[%s] only %d stocks downloaded (need %d): no model is trained for this region"
+                         % (region, n_stocks, cfg["min_symbols"]))
     return series
 
 
@@ -110,12 +170,14 @@ def load_synthetic(n=6000, coins=9, seed=1, ar=0.0):
 
 
 # ------------------------------------------------------------- samples
-def build_samples(series):
-    mkt = {cd[0] // DAY: cd[4] for cd in series[MARKET]}
+def build_samples(series, region="us"):
+    benches = {b for b in {bench_of(region, s_) for s_ in series} if b}
+    mkts = {b: {cd[0] // DAY: cd[4] for cd in series[b]} for b in benches if b in series}
     per_h = {h: {"t": [], "coin": [], "X": [], "y": [], "z": [], "r": []} for h in E.HORIZONS}
     for sym, cds in series.items():
-        if sym == MARKET:
+        if sym in benches or bench_of(region, sym) not in mkts:
             continue
+        mkt = mkts[bench_of(region, sym)]
         t = [x[0] for x in cds]
         o = [x[1] for x in cds]
         hh = [x[2] for x in cds]
@@ -231,24 +293,84 @@ def summarize(o, h):
 
 
 # ----------------------------------------------------------------- main
+def concat_samples(parts):
+    out = {}
+    for h in E.HORIZONS:
+        out[h] = {k: np.concatenate([p[h][k] for p in parts]) for k in parts[0][h]}
+    return out
+
+
+def compare_europe(a):
+    """Europe-only vs pooled (US + Europe) training, both scored on the SAME European test rows."""
+    ser_eu = load_real(os.path.join(ROOT, "ml", "data"), "europe")
+    smp_eu = build_samples(ser_eu, "europe")
+    ser_us = load_real(os.path.join(ROOT, "ml", "data"), "us")
+    smp_us = build_samples(ser_us, "us")
+    pooled = concat_samples([smp_eu, smp_us])
+    eu_names = set(t for t in REGIONS["europe"]["tickers"] if t in ser_eu)
+    L = ["# مقارنة تدريب أوروبا: أوروبي فقط مقابل مشترك (أمريكا + أوروبا)", "",
+         "كلاهما يُقاس على نفس الأسهم الأوروبية في فترات اختبار لم يرها النموذج (مقارنة بمؤشر أوروبا).", "",
+         "| المدة | أوروبي: الدقة | أوروبي: الأساس | مشترك: الدقة | مشترك: الأساس | الأفضل |", "|---|---|---|---|---|---|"]
+    for h in E.HORIZONS:
+        o1 = walk_forward(smp_eu[h], h)
+        o2 = walk_forward(pooled[h], h)
+        if o1 is None or o2 is None:
+            L.append("| %d | - | - | - | - | لا بيانات كافية |" % h)
+            continue
+        m = np.array([c in eu_names for c in o2["coin"]])
+        o2 = {k: v[m] for k, v in o2.items()}
+        s1, s2 = summarize(o1, h), summarize(o2, h)
+        m1, m2 = s1["accuracy"] - s1["baseline"], s2["accuracy"] - s2["baseline"]
+        best = "أوروبي فقط" if m1 > m2 + 0.005 else ("مشترك" if m2 > m1 + 0.005 else "متقاربان")
+        L.append("| %d يوم | %.1f%% | %.1f%% | %.1f%% | %.1f%% | %s |" % (
+            h, 100 * s1["accuracy"], 100 * s1["baseline"], 100 * s2["accuracy"], 100 * s2["baseline"], best))
+    L += ["", "«الأساس» = تخمين الصنف الأكثر تكراراً دائماً. المعيار هو الفرق بين الدقة والأساس لا الدقة وحدها. "
+          "عدد حالات الاختبار يختلف قليلاً بين الطريقتين لأن فترات الاختبار تتبع كل مجموعة تدريب."]
+    path = os.path.join(ROOT, "ml", "COMPARE_EUROPE.md")
+    open(path, "w").write("\n".join(L) + "\n")
+    log("compare report written")
+    print("\n".join(L))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--synthetic", action="store_true")
     ap.add_argument("--signal", type=float, default=0.0, help="synthetic only: planted AR(1) momentum")
     ap.add_argument("--out", default=ASSETS)
+    ap.add_argument("--region", default="us", choices=sorted(REGIONS))
+    ap.add_argument("--pool-us", action="store_true", help="train this region together with the US stocks")
+    ap.add_argument("--compare-europe", action="store_true", help="only write ml/COMPARE_EUROPE.md")
     a = ap.parse_args()
+    if a.compare_europe:
+        compare_europe(a)
+        return
     if a.synthetic and os.path.abspath(a.out) == os.path.abspath(ASSETS):
         raise SystemExit("refusing to write a synthetic model into the app")
+    region = a.region
+    cfg = REGIONS[region]
 
-    series = load_synthetic(ar=a.signal) if a.synthetic else load_real(os.path.join(ROOT, "ml", "data"))
-    samples = build_samples(series)
-    blocks, metrics = [], {"horizons": [], "coins_used": sorted(series), "synthetic": a.synthetic,
+    if a.synthetic:
+        series = load_synthetic(ar=a.signal)
+        samples = build_samples(series, "us")
+        market_name = MARKET
+    else:
+        series = load_real(os.path.join(ROOT, "ml", "data"), region)
+        samples = build_samples(series, region)
+        market_name = ", ".join(sorted(set(b for b in (bench_of(region, t) for t in series) if b)))
+        if a.pool_us and region != "us":
+            ser_us = load_real(os.path.join(ROOT, "ml", "data"), "us")
+            samples = concat_samples([samples, build_samples(ser_us, "us")])
+            series = dict(series)
+            series.update({k: v for k, v in ser_us.items() if k not in series})
+    bench_syms = {b for b in (bench_of(region, k) for k in series) if b}
+    stocks = sorted(k for k in series if k not in bench_syms and not k.startswith("^") and k != MARKET)
+    blocks, metrics = [], {"horizons": [], "coins_used": stocks, "synthetic": a.synthetic,
                            "trained": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-                           "market": MARKET,
-                           "method": "HistGradientBoosting (LightGBM-style GBDT), pooled US large caps (NYSE+NASDAQ), "
+                           "market": market_name, "region": region,
+                           "method": "HistGradientBoosting (LightGBM-style GBDT), pooled stocks of region '%s', "
                                      "daily bars, label = performance vs %s over h trading days, "
                                      "purged expanding walk-forward, %d folds; %d price/market features (no fundamentals yet)"
-                                     % (MARKET, FOLDS, len(E.FEATURES))}
+                                     % (region + ("+us" if a.pool_us and region != "us" else ""), market_name, FOLDS, len(E.FEATURES))}
     for h in E.HORIZONS:
         d = samples[h]
         log("horizon", h, "samples", len(d["y"]))
@@ -276,12 +398,13 @@ def main():
             log("h=%d ACC=%.3f BASE=%.3f beats=%s cover80=%.2f" % (h, s["accuracy"], s["baseline"],
                                                                      s["beats_baseline"], s["range80_coverage"]))
     os.makedirs(a.out, exist_ok=True)
-    E.write_model(os.path.join(a.out, "model.txt"), blocks, metrics)
-    with open(os.path.join(a.out, "metrics.json"), "w") as fh:
+    E.write_model(os.path.join(a.out, cfg["model"]), blocks, metrics)
+    with open(os.path.join(a.out, cfg["metrics"]), "w") as fh:
         json.dump(metrics, fh, ensure_ascii=False, indent=1)
     if not a.synthetic:
-        write_report(metrics, os.path.join(ROOT, "ml", "REPORT.md"))
-    log("done")
+        rep = "REPORT.md" if region == "us" else "REPORT_%s.md" % region
+        write_report(metrics, os.path.join(ROOT, "ml", rep))
+    log("done", region)
 
 
 def write_report(m, path):

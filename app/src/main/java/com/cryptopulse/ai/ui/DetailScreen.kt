@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.cryptopulse.ai.data.ChartRange
+import com.cryptopulse.ai.data.Regions
 import com.cryptopulse.ai.data.Interval
 import com.cryptopulse.ai.engine.Forecast
 import com.cryptopulse.ai.engine.Predictor
@@ -78,7 +79,7 @@ fun DetailScreen(symbol: String, onBack: () -> Unit) {
                     } else {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(8.dp).clip(CircleShape).background(C.Up))
-                            Text("  مباشر · يتحدّث كل ثانيتين", color = C.Muted, fontSize = 11.sp)
+                            Text("  مباشر · يتحدّث كل ثانية", color = C.Muted, fontSize = 11.sp)
                         }
                     }
                 }
@@ -114,14 +115,14 @@ fun DetailScreen(symbol: String, onBack: () -> Unit) {
         s.error?.let { Column(Modifier.padding(12.dp)) { ErrorBox(it, onRetry = { vm.load() }) } }
 
         if (res != null) {
-            if (!res.isUs) Banner("سهم غير أمريكي: النموذج دُرّب على الأسهم الأمريكية، فالتوقع أقل موثوقية هنا.")
+            if (res.region == null) Banner("لا يوجد نموذج توقع لبورصة هذا السهم بعد.")
             if (f == null) {
                 Column(Modifier.padding(12.dp)) { Card { Text(res.reason ?: "لا يوجد توقع.", color = C.Muted, fontSize = 13.sp) } }
             } else {
                 Row(Modifier.fillMaxWidth().padding(12.dp, 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     forecasts!!.forEachIndexed { i, x -> Chip(horizonName(x.days), i == s.horizonIndex) { vm.setHorizon(i) } }
                 }
-                Column(Modifier.padding(horizontal = 12.dp)) { ForecastCard(f, cur) }
+                Column(Modifier.padding(horizontal = 12.dp)) { ForecastCard(f, cur, marketLabel(symbol)) }
             }
         }
 
@@ -156,7 +157,7 @@ fun DetailScreen(symbol: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ForecastCard(f: Forecast, cur: String) {
+private fun ForecastCard(f: Forecast, cur: String, market: String) {
     val pct = Predictor.percents(f.pDown, f.pSide, f.pUp)
     Card {
         Text("نطاق السعر المحتمل بعد ${horizonName(f.days)} (80%)", color = C.Muted, fontSize = 12.sp)
@@ -181,7 +182,7 @@ private fun ForecastCard(f: Forecast, cur: String) {
             Text("مثل السوق ${pct[1]}%", color = C.Side, fontSize = 12.sp)
             Text("يتأخر ${pct[0]}%", color = C.Down, fontSize = 12.sp)
         }
-        Text("المقارنة مع السوق الأمريكي (SPY) خلال نفس المدة.", color = C.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        Text("المقارنة مع $market خلال نفس المدة.", color = C.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(8.dp))
         KeyValue("دقة النموذج في الاختبار", Fmt.pct(f.validationAccuracy * 100, sign = false, digits = 1))
         KeyValue("دقة التخمين الساذج", Fmt.pct(f.validationBaseline * 100, sign = false, digits = 1))
@@ -189,4 +190,18 @@ private fun ForecastCard(f: Forecast, cur: String) {
             KeyValue("دقة الحالات بثقة مشابهة (${f.historicalCount})", Fmt.pct(f.historicalAccuracy * 100, sign = false, digits = 1))
         }
     }
+}
+
+/** Plain-language name of the market index a stock is compared with (mirrors Regions.benchmark). */
+fun marketLabel(symbol: String): String = when (Regions.benchmark(symbol)) {
+    "SPY" -> "السوق الأمريكي (SPY)"
+    "^STOXX50E" -> "مؤشر أوروبا (STOXX 50)"
+    "^TASI.SR" -> "مؤشر السوق السعودي (TASI)"
+    "^N225" -> "مؤشر نيكاي (اليابان)"
+    "^HSI" -> "مؤشر هانغ سنغ (هونغ كونغ)"
+    "^NSEI" -> "مؤشر نيفتي (الهند)"
+    "^KS11" -> "مؤشر كوسبي (كوريا)"
+    "^J203.JO" -> "مؤشر جوهانسبرغ (JSE)"
+    "^CASE30" -> "مؤشر البورصة المصرية (EGX30)"
+    else -> "مؤشر السوق"
 }

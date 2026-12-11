@@ -37,7 +37,8 @@ data class HomeState(
     val quotes: Map<String, Quote> = emptyMap(),
     val failed: Set<String> = emptySet(),
     val favorites: List<String> = emptyList(),
-    val marketRet1y: Double? = null,
+    /** 1-year return of each market index, keyed by index symbol. */
+    val marketRets: Map<String, Double> = emptyMap(),
     val loading: Boolean = true,
     val query: String = "",
     val hits: List<SearchHit> = emptyList(),
@@ -54,9 +55,6 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         load()
-        viewModelScope.launch {
-            runCatching { repo.quote(MARKET_SYMBOL) }.onSuccess { q -> _state.update { it.copy(marketRet1y = q.ret1y) } }
-        }
     }
 
     fun symbolsOf(tab: Int, favorites: List<String>): List<String> =
@@ -68,7 +66,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
-        _state.update { it.copy(quotes = emptyMap(), failed = emptySet()) }
+        _state.update { it.copy(quotes = emptyMap(), failed = emptySet(), marketRets = emptyMap()) }
         load(force = true)
     }
 
@@ -77,6 +75,14 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         val need = (symbolsOf(s.tab, s.favorites) + s.hits.map { it.symbol }).filter { force || it !in s.quotes }
         if (need.isEmpty()) { _state.update { it.copy(loading = false) }; return }
         _state.update { it.copy(loading = true) }
+        val benches = need.mapNotNull { com.cryptopulse.ai.data.Regions.benchmark(it) }.distinct().filter { it !in s.marketRets }
+        for (b in benches) {
+            viewModelScope.launch {
+                runCatching { repo.quote(b) }.onSuccess { q ->
+                    q.ret1y?.let { r -> _state.update { st -> st.copy(marketRets = st.marketRets + (b to r)) } }
+                }
+            }
+        }
         viewModelScope.launch {
             coroutineScope {
                 need.map { sym ->
@@ -91,6 +97,41 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             }
             _state.update { it.copy(loading = false) }
         }
+    }
+
+    private var liveJob: Job? = null
+
+    /** Refreshes the prices of the visible list every ~5 s while the screen is shown. */
+    fun startLive() {
+        if (liveJob?.isActive == true) return
+        liveJob = viewModelScope.launch {
+            while (isActive) {
+                delay(5000)
+                val s = _state.value
+                val syms = (symbolsOf(s.tab, s.favorites) + s.hits.map { it.symbol }).distinct().filter { it in s.quotes }.take(16)
+                coroutineScope {
+                    syms.map { sym ->
+                        async {
+                            gate.withPermit {
+                                runCatching { repo.yahoo.live(sym) }.onSuccess { l ->
+                                    _state.update { st ->
+                                        val q = st.quotes[sym]
+                                        if (q == null) st
+                                        else st.copy(quotes = st.quotes + (sym to q.copy(
+                                            price = l.price, prevClose = if (l.prevClose > 0.0) l.prevClose else q.prevClose)))
+                                    }
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            }
+        }
+    }
+
+    fun stopLive() {
+        liveJob?.cancel()
+        liveJob = null
     }
 
     fun toggleFavorite(sym: String) {
@@ -196,7 +237,7 @@ class DetailViewModel(app: Application, private val symbol: String) : AndroidVie
 
     fun toggleCandles() = _state.update { it.copy(candles = !it.candles) }
 
-    /** Polls the latest price every 2 seconds while the screen is visible. */
+    /** Polls the latest price every second while the screen is visible. */
     fun startLive() {
         if (liveJob?.isActive == true) return
         liveJob = viewModelScope.launch {
@@ -205,8 +246,8 @@ class DetailViewModel(app: Application, private val symbol: String) : AndroidVie
                 runCatching { repo.yahoo.live(symbol) }.onSuccess { l -> _state.update { it.copy(live = l) } }
                 tick++
                 // refresh the candles of short intervals about once a minute so new bars appear
-                if (tick % 30 == 0 && _state.value.effInterval.intraday) loadChartQuiet()
-                delay(2000)
+                if (tick % 60 == 0 && _state.value.effInterval.intraday) loadChartQuiet()
+                delay(1000)
             }
         }
     }
@@ -231,4 +272,4 @@ class DetailViewModel(app: Application, private val symbol: String) : AndroidVie
     }
 }
 
-fun metricsOf(app: Application) = app.repo.metrics()
+fun metricsOf(app: Application, region: com.cryptopulse.ai.data.Region = com.cryptopulse.ai.data.Regions.US) = app.repo.metrics(region)

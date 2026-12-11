@@ -6,7 +6,11 @@ on:
   workflow_dispatch:
     inputs:
       train:
-        description: "Retrain the model on fresh Gate.io data"
+        description: "Train the regional models (Europe, Gulf, Asia, Africa) + the Europe comparison"
+        type: boolean
+        default: false
+      train_us:
+        description: "ALSO retrain the US model (leave off to keep the current US model unchanged)"
         type: boolean
         default: false
   schedule:
@@ -18,7 +22,7 @@ permissions:
 # The model inside the app comes from THIS release (not the newest one).
 # To use another model, change the tag here (for example v1.0.12).
 env:
-  MODEL_TAG: v1.0.12
+  MODEL_TAG: v1.0.19
 
 concurrency:
   group: crypto-pulse
@@ -61,9 +65,11 @@ jobs:
 
   train:
     needs: unpack
-    if: github.event_name == 'schedule' || github.event.inputs.train == 'true' || needs.unpack.outputs.has_model == 'false'
+    if: github.event_name == 'schedule' || github.event.inputs.train == 'true' || github.event.inputs.train_us == 'true' || needs.unpack.outputs.has_model == 'false'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
+    env:
+      TRAIN_US: ${{ (github.event_name == 'schedule' || github.event.inputs.train_us == 'true' || needs.unpack.outputs.has_model == 'false') && 'yes' || 'no' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,19 +81,44 @@ jobs:
         run: pip install numpy scikit-learn==1.9.1
       - name: Self-test (no leakage on random data, detects a planted signal)
         run: python ml/selftest.py
-      - name: Train on real Gate.io data with walk-forward validation
-        run: python ml/train.py
-      - name: Show report
-        run: cat ml/REPORT.md >> "$GITHUB_STEP_SUMMARY"
-      - name: Save report
+      - name: Keep the current US model (unless retraining it)
+        if: env.TRAIN_US != 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/us app/src/main/assets
+          gh release download "$MODEL_TAG" --repo "${{ github.repository }}" --pattern model.zip -D /tmp/us
+          unzip -o -q /tmp/us/model.zip model.txt metrics.json -d app/src/main/assets
+      - name: Train the US model
+        if: env.TRAIN_US == 'yes'
+        run: python ml/train.py --region us
+      - name: Train Europe
+        continue-on-error: true
+        run: python ml/train.py --region europe
+      - name: Train Gulf
+        continue-on-error: true
+        run: python ml/train.py --region gulf
+      - name: Train Asia
+        continue-on-error: true
+        run: python ml/train.py --region asia
+      - name: Train Africa
+        continue-on-error: true
+        run: python ml/train.py --region africa
+      - name: Europe comparison (Europe-only vs pooled with US)
+        continue-on-error: true
+        run: python ml/train.py --compare-europe
+      - name: Show reports
+        run: |
+          for f in ml/REPORT*.md ml/COMPARE_EUROPE.md; do [ -f "$f" ] && { echo "## $f"; cat "$f"; } >> "$GITHUB_STEP_SUMMARY"; done || true
+      - name: Save reports
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add ml/REPORT.md
-          git commit -q -m "Model report $(date -u +%F)" || true
+          git add ml/REPORT*.md ml/COMPARE_EUROPE.md 2>/dev/null || true
+          git commit -q -m "Model reports $(date -u +%F)" || true
           git pull -q --rebase && git push || true
-      - name: Package model
-        run: cd app/src/main/assets && zip -q /tmp/model.zip model.txt metrics.json
+      - name: Package models
+        run: cd app/src/main/assets && zip -q /tmp/model.zip model*.txt metrics*.json && unzip -l /tmp/model.zip
       - uses: actions/upload-artifact@v4
         with:
           name: model

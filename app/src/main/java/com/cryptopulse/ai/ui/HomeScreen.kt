@@ -25,14 +25,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.cryptopulse.ai.data.Group
+import com.cryptopulse.ai.data.Regions
 
 @Composable
 fun HomeScreen(onOpen: (String) -> Unit) {
     val vm: HomeViewModel = viewModel()
     val s by vm.state.collectAsStateWithLifecycle()
+    LifecycleStartEffect(vm) {
+        vm.startLive()
+        onStopOrDispose { vm.stopLive() }
+    }
     val tabs = listOf("⭐ مفضلتي") + Group.entries.map { it.title }
     val searching = s.query.isNotBlank()
     val symbols = if (searching) s.hits.map { it.symbol }.distinct() else vm.symbolsOf(s.tab, s.favorites).distinct()
@@ -70,9 +76,11 @@ fun HomeScreen(onOpen: (String) -> Unit) {
                     items(tabs.size) { i -> Chip(tabs[i], s.tab == i) { vm.setTab(i) } }
                 }
             }
-            s.marketRet1y?.let { m ->
+            val tabBench = if (s.tab == 0) null else symbols.firstOrNull()?.let { Regions.benchmark(it) }
+            val tabRet = tabBench?.let { s.marketRets[it] }
+            if (tabBench != null && tabRet != null) {
                 item {
-                    Text("السوق الأمريكي (SPY) خلال سنة: ${Fmt.pct(m)}", color = C.Muted, fontSize = 12.sp,
+                    Text("${marketLabel(symbols.first())} خلال سنة: ${Fmt.pct(tabRet)}", color = C.Muted, fontSize = 12.sp,
                         modifier = Modifier.padding(16.dp, 10.dp, 16.dp, 2.dp))
                 }
             }
@@ -103,7 +111,7 @@ fun HomeScreen(onOpen: (String) -> Unit) {
                     }
                 }
                 val r = q?.ret1y
-                val m = s.marketRet1y
+                val m = Regions.benchmark(sym)?.let { s.marketRets[it] }
                 if (r != null && m != null) {
                     val d = r - m
                     Text(

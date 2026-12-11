@@ -5,6 +5,7 @@ import io
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HOSTS = ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"]
@@ -92,7 +93,7 @@ def _check_daily(symbol, bars):
 def daily(symbol):
     """All available daily bars for `symbol`, oldest first. The last bar is dropped if it is today's
     (possibly unfinished) bar."""
-    q = "/v8/finance/chart/%s?period1=315532800&period2=%d&interval=1d&includeAdjustedClose=true" % (symbol, int(time.time()) + 86400)
+    q = "/v8/finance/chart/%s?period1=315532800&period2=%d&interval=1d&includeAdjustedClose=true" % (urllib.parse.quote(symbol, safe=""), int(time.time()) + 86400)
     err = None
     for host in HOSTS:
         try:
