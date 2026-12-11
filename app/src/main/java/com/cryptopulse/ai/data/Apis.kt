@@ -40,6 +40,43 @@ class YahooApi(private val net: Net) {
         throw last ?: OfflineException("offline")
     }
 
+    private suspend fun getPath(path: String, cache: Boolean): Fetched {
+        var last: Exception? = null
+        for (h in hosts) {
+            try {
+                return net.get(h + path, allowCache = cache)
+            } catch (e: ApiException) {
+                last = e
+                if (e.code == 404) break
+            } catch (e: OfflineException) {
+                last = e
+            }
+        }
+        throw last ?: OfflineException("offline")
+    }
+
+    /** Bars of any size for the chart (intraday bars are not adjusted). Includes the current unfinished bar. */
+    suspend fun bars(symbol: String, iv: Interval): List<Candle> {
+        val sym = URLEncoder.encode(symbol, "UTF-8")
+        val span = if (iv.fetchRange == "max") "period1=315532800&period2=${(System.currentTimeMillis() / 1000 / 86400 + 2) * 86400}"
+        else "range=${iv.fetchRange}"
+        val text = getPath("/v8/finance/chart/$sym?$span&interval=${iv.yahoo}&includeAdjustedClose=true", true).text
+        val b = parseBars(text, dropToday = false)
+        return if (iv.group > 1) ChartData.group(b, iv.group * 3600L) else b
+    }
+
+    /** Small request (one bar) read only for its price metadata; polled every 2 seconds. */
+    suspend fun live(symbol: String): Live {
+        val sym = URLEncoder.encode(symbol, "UTF-8")
+        val text = getPath("/v8/finance/chart/$sym?range=1d&interval=1d", false).text
+        val meta = JSONObject(text).getJSONObject("chart").getJSONArray("result").getJSONObject(0).getJSONObject("meta")
+        val price = meta.optDouble("regularMarketPrice", Double.NaN)
+        if (price.isNaN()) throw ApiException(404, "no price")
+        val prev = meta.optDouble("chartPreviousClose", Double.NaN).takeIf { !it.isNaN() }
+            ?: meta.optDouble("previousClose", price)
+        return Live(price, meta.optLong("regularMarketTime", 0L), prev)
+    }
+
     /** Adjusted daily bars, oldest first; today's possibly unfinished bar is dropped (same as ml/yahoo.py). */
     suspend fun daily(symbol: String, range: String = "max"): List<Candle> =
         parseBars(chartText(symbol, range).text)

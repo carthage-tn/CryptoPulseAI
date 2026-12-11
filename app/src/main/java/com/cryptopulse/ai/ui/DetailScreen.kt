@@ -28,6 +28,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.lifecycle.compose.LifecycleStartEffect
+import com.cryptopulse.ai.data.ChartRange
+import com.cryptopulse.ai.data.Interval
 import com.cryptopulse.ai.engine.Forecast
 import com.cryptopulse.ai.engine.Predictor
 
@@ -36,6 +41,10 @@ fun DetailScreen(symbol: String, onBack: () -> Unit) {
     val app = LocalContext.current.applicationContext as Application
     val vm: DetailViewModel = viewModel(key = "detail_$symbol") { DetailViewModel(app, symbol) }
     val s by vm.state.collectAsStateWithLifecycle()
+    LifecycleStartEffect(symbol) {
+        vm.startLive()
+        onStopOrDispose { vm.stopLive() }
+    }
     val res = s.result
     val forecasts = res?.forecasts
     val f: Forecast? = forecasts?.let { l -> l.getOrNull(s.horizonIndex.coerceIn(0, l.size - 1)) }
@@ -50,21 +59,61 @@ fun DetailScreen(symbol: String, onBack: () -> Unit) {
         }
         Column(Modifier.padding(horizontal = 16.dp)) {
             Text(symbol, fontWeight = FontWeight.Bold, fontSize = 24.sp, color = C.Text)
-            s.quote?.let { q ->
-                Text(q.name + if (q.exchange.isNotBlank()) " · ${q.exchange}" else "", color = C.Muted, fontSize = 12.sp)
+            val q = s.quote
+            val price = s.live?.price ?: q?.price
+            if (q != null) Text(q.name + if (q.exchange.isNotBlank()) " · ${q.exchange}" else "", color = C.Muted, fontSize = 12.sp)
+            if (price != null) {
+                val prev = s.live?.prevClose ?: q?.prevClose ?: price
+                val dayPct = if (prev > 0) (price / prev - 1.0) * 100.0 else 0.0
                 Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 6.dp)) {
-                    Text(Fmt.price(q.price), fontWeight = FontWeight.Bold, fontSize = 28.sp, color = C.Text)
+                    Text(Fmt.price(price), fontWeight = FontWeight.Bold, fontSize = 30.sp, color = C.Text)
                     Text(" $cur", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
-                    Text("  " + Fmt.pct(q.dayPct), color = changeColor(q.dayPct), fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
+                    Text("  " + Fmt.pct(dayPct), color = changeColor(dayPct), fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
+                }
+                val lv = s.live
+                if (lv != null) {
+                    val age = System.currentTimeMillis() / 1000 - lv.time
+                    if (lv.time > 0 && age > 1200) {
+                        Text("آخر سعر تداول: ${Fmt.time(lv.time, "MM/dd HH:mm")} (السوق مغلق أو البيانات متأخرة)", color = C.Muted, fontSize = 11.sp)
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(C.Up))
+                            Text("  مباشر · يتحدّث كل ثانيتين", color = C.Muted, fontSize = 11.sp)
+                        }
+                    }
                 }
             }
+        }
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.padding(horizontal = 12.dp)) {
+            if (s.chartBars.size >= 2) {
+                PriceChart(
+                    bars = s.chartBars, candles = s.candles, live = s.live?.price,
+                    cone = if (s.effInterval == Interval.D1) f else null,
+                    intraday = s.effInterval.intraday,
+                )
+            } else if (s.chartLoading) Loading("جاري تحميل الرسم…")
+            else Text(s.chartError ?: "لا توجد بيانات لهذا الفاصل.", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
+        }
+        LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(ChartRange.entries.toList()) { r -> Chip(r.label, s.range == r) { vm.setRange(r) } }
+        }
+        LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            item { Chip(if (s.candles) "📊 شموع" else "📈 خط", false) { vm.toggleCandles() } }
+            item { Chip("فاصل تلقائي", s.interval == null) { vm.setInterval(null) } }
+            items(Interval.entries.toList()) { iv -> Chip(iv.label, s.interval == iv) { vm.setInterval(iv) } }
+        }
+        s.chartNote?.let { Text(it, color = C.Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+        if (s.effInterval != Interval.D1) {
+            Text("مخروط التوقع يظهر مع فاصل 1D فقط: النموذج يتوقع بالأيام لا بالدقائق.", color = C.Muted, fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
         }
         if (s.loading && res == null) Loading("جاري تحميل تاريخ السهم…")
         s.error?.let { Column(Modifier.padding(12.dp)) { ErrorBox(it, onRetry = { vm.load() }) } }
 
         if (res != null) {
-            Spacer(Modifier.height(8.dp))
-            Box(Modifier.padding(horizontal = 12.dp)) { PriceChart(res.bars, f) }
             if (!res.isUs) Banner("سهم غير أمريكي: النموذج دُرّب على الأسهم الأمريكية، فالتوقع أقل موثوقية هنا.")
             if (f == null) {
                 Column(Modifier.padding(12.dp)) { Card { Text(res.reason ?: "لا يوجد توقع.", color = C.Muted, fontSize = 13.sp) } }

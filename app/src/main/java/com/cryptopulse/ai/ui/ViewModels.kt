@@ -4,7 +4,13 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cryptopulse.ai.CryptoPulseApp
+import com.cryptopulse.ai.data.ChartData
+import com.cryptopulse.ai.data.ChartRange
 import com.cryptopulse.ai.data.Fundamentals
+import com.cryptopulse.ai.data.Interval
+import com.cryptopulse.ai.data.Live
+import com.cryptopulse.ai.engine.Candle
+import kotlinx.coroutines.isActive
 import com.cryptopulse.ai.data.Group
 import com.cryptopulse.ai.data.MARKET_SYMBOL
 import com.cryptopulse.ai.data.Quote
@@ -116,14 +122,27 @@ data class DetailState(
     val error: String? = null,
     val horizonIndex: Int = 0,
     val favorite: Boolean = false,
-)
+    val range: ChartRange = ChartRange.R1Y,
+    /** null = the range's default candle size. */
+    val interval: Interval? = null,
+    val candles: Boolean = false,
+    val chartBars: List<Candle> = emptyList(),
+    val chartLoading: Boolean = true,
+    val chartError: String? = null,
+    val chartNote: String? = null,
+    val live: Live? = null,
+) {
+    val effInterval: Interval get() = interval ?: range.default
+}
 
 class DetailViewModel(app: Application, private val symbol: String) : AndroidViewModel(app) {
     private val repo = app.repo
     private val _state = MutableStateFlow(DetailState(favorite = repo.settings.isFavorite(symbol)))
     val state: StateFlow<DetailState> = _state
+    private var chartJob: Job? = null
+    private var liveJob: Job? = null
 
-    init { load() }
+    init { load(); loadChart() }
 
     fun load() {
         _state.update { it.copy(loading = true, error = null) }
@@ -143,6 +162,65 @@ class DetailViewModel(app: Application, private val symbol: String) : AndroidVie
                 _state.update { it.copy(fundamentalsNote = "الأساسيات متاحة للأسهم الأمريكية فقط في هذه النسخة.") }
             }
         }
+    }
+
+    fun loadChart() {
+        chartJob?.cancel()
+        val st = _state.value
+        val iv = st.effInterval
+        val rg = st.range
+        _state.update { it.copy(chartLoading = true, chartError = null) }
+        chartJob = viewModelScope.launch {
+            runCatching { repo.yahoo.bars(symbol, iv) }
+                .onSuccess { all ->
+                    val clipped = ChartData.clip(all, rg)
+                    var note: String? = null
+                    if (rg.windowSec > 0 && all.isNotEmpty() && all.first().t > all.last().t - rg.windowSec + rg.windowSec / 5) {
+                        note = "أقصى تاريخ متاح لهذا الفاصل أقصر من المدة المختارة."
+                    }
+                    _state.update { it.copy(chartBars = clipped, chartLoading = false, chartNote = note) }
+                }
+                .onFailure { e -> _state.update { it.copy(chartLoading = false, chartError = errorText(e), chartBars = emptyList()) } }
+        }
+    }
+
+    fun setRange(r: ChartRange) {
+        _state.update { it.copy(range = r, interval = null) }
+        loadChart()
+    }
+
+    fun setInterval(i: Interval?) {
+        _state.update { it.copy(interval = i) }
+        loadChart()
+    }
+
+    fun toggleCandles() = _state.update { it.copy(candles = !it.candles) }
+
+    /** Polls the latest price every 2 seconds while the screen is visible. */
+    fun startLive() {
+        if (liveJob?.isActive == true) return
+        liveJob = viewModelScope.launch {
+            var tick = 0
+            while (isActive) {
+                runCatching { repo.yahoo.live(symbol) }.onSuccess { l -> _state.update { it.copy(live = l) } }
+                tick++
+                // refresh the candles of short intervals about once a minute so new bars appear
+                if (tick % 30 == 0 && _state.value.effInterval.intraday) loadChartQuiet()
+                delay(2000)
+            }
+        }
+    }
+
+    private suspend fun loadChartQuiet() {
+        val st = _state.value
+        runCatching { repo.yahoo.bars(symbol, st.effInterval) }.onSuccess { all ->
+            _state.update { it.copy(chartBars = ChartData.clip(all, st.range)) }
+        }
+    }
+
+    fun stopLive() {
+        liveJob?.cancel()
+        liveJob = null
     }
 
     fun setHorizon(i: Int) = _state.update { it.copy(horizonIndex = i) }
