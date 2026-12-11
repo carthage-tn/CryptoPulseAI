@@ -279,7 +279,7 @@ data class DetailState(
     val forecastLoading: Boolean = true,
     val forecastError: String? = null,
     /** Extent of the forecast zone in hours (chips: 1h … 6 months). */
-    val selectedHours: Int = 24,
+    val selectedHours: Int = 168,
     /** Forecast cursor, minutes after the model's anchor; 0 = no cursor. Moves by the chart interval. */
     val cursorMin: Int = 0,
     val live: Boolean = false,

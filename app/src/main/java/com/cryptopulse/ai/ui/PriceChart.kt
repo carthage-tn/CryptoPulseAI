@@ -121,11 +121,33 @@ private fun hit(x: Float, width: Float, n: Int, hasForecast: Boolean, rangeMin: 
     return PastSel(i)
 }
 
-private fun futureX(minutes: Double, rangeMin: Int, pastW: Float, plotW: Float): Float =
-    pastW + (minutes / rangeMin).toFloat().coerceIn(0f, 1f) * (plotW - pastW - 8f)
+/** Time axis nodes: now, then each chip range up to the selected one — equally spaced, like the model's own points. */
+private val AXIS_HOURS = intArrayOf(1, 3, 6, 12, 24, 72, 168, 336, 720, 2160, 4320)
 
-private fun minToValue(x: Float, pastW: Float, plotW: Float, rangeMin: Int): Double =
-    ((x - pastW) / (plotW - pastW - 8f)).coerceIn(0f, 1f).toDouble() * rangeMin
+private fun axisNodes(rangeMin: Int): DoubleArray {
+    val l = ArrayList<Double>()
+    l += 0.0
+    for (h in AXIS_HOURS) if (h * 60 <= rangeMin) l += h * 60.0
+    if (l.size == 1) l += rangeMin.toDouble()
+    return l.toDoubleArray()
+}
+
+private fun futureX(minutes: Double, rangeMin: Int, pastW: Float, plotW: Float): Float {
+    val nd = axisNodes(rangeMin)
+    val m = minutes.coerceIn(0.0, nd.last())
+    var i = 0
+    while (i < nd.size - 2 && m >= nd[i + 1]) i++
+    val frac = if (nd[i + 1] > nd[i]) (m - nd[i]) / (nd[i + 1] - nd[i]) else 0.0
+    val pos = ((i + frac) / (nd.size - 1)).toFloat()
+    return pastW + pos * (plotW - pastW - 8f)
+}
+
+private fun minToValue(x: Float, pastW: Float, plotW: Float, rangeMin: Int): Double {
+    val nd = axisNodes(rangeMin)
+    val pos = ((x - pastW) / (plotW - pastW - 8f)).coerceIn(0f, 1f).toDouble() * (nd.size - 1)
+    val i = pos.toInt().coerceAtMost(nd.size - 2)
+    return nd[i] + (pos - i) * (nd[i + 1] - nd[i])
+}
 
 private fun spanText(hours: Int): String = when {
     hours < 72 -> Fmt.hours(hours)
@@ -170,7 +192,14 @@ private fun DrawScope.drawChart(
     var lo = Double.MAX_VALUE
     var hi = -Double.MAX_VALUE
     for (x in cc) { lo = min(lo, x.c.l); hi = max(hi, x.c.h) }
-    for (f in fc) if (f.hours <= 24) { lo = min(lo, min(f.lowPrice, f.expectedPrice)); hi = max(hi, max(f.highPrice, f.expectedPrice)) }
+    // the vertical scale must contain the whole visible forecast band (up to the model's 7 days)
+    if (fc.isNotEmpty()) {
+        val upTo = min(rangeMin, ForecastCurve.MODEL_MAX_HOURS * 60).toDouble()
+        for (j in 0..40) {
+            val q = ForecastCurve.at(fc, upTo * j / 40) ?: continue
+            lo = min(lo, q.low); hi = max(hi, q.high)
+        }
+    }
     refPrice?.let { if (it > 0) { lo = min(lo, it); hi = max(hi, it) } }
     val pad = (hi - lo) * 0.06 + hi * 1e-9
     lo -= pad; hi += pad
@@ -215,8 +244,29 @@ private fun DrawScope.drawChart(
             ref.expectedPrice > anchor -> C.Up
             else -> C.Down
         }
-        val steps = 64
-        val samples = List(steps + 1) { j -> ForecastCurve.at(fc, rangeMin.toDouble() * j / steps)!! }
+        val nodes = axisNodes(rangeMin)
+        val samples = ArrayList<com.cryptopulse.ai.engine.CurvePoint>()
+        for (g in 0 until nodes.size - 1) for (q in 0..12) {
+            if (g > 0 && q == 0) continue
+            val m = nodes[g] + (nodes[g + 1] - nodes[g]) * q / 12
+            val base = ForecastCurve.at(fc, m)!!
+            if (base.kind == com.cryptopulse.ai.engine.CurveKind.RANGE_ONLY || nodes[g + 1] > ForecastCurve.MODEL_MAX_HOURS * 60) {
+                samples += base
+            } else {
+                // inside the model's 7 days the band runs straight between the model's own points, as before
+                val a0 = if (g == 0) null else fc.firstOrNull { it.hours * 60.0 == nodes[g] }
+                val b0 = fc.firstOrNull { it.hours * 60.0 == nodes[g + 1] }
+                val t = q / 12.0
+                if (b0 == null) samples += base else {
+                    val lo0 = a0?.lowPrice ?: anchor; val hi0 = a0?.highPrice ?: anchor; val e0 = a0?.expectedPrice ?: anchor
+                    samples += base.copy(
+                        price = e0 + (b0.expectedPrice - e0) * t,
+                        low = lo0 + (b0.lowPrice - lo0) * t,
+                        high = hi0 + (b0.highPrice - hi0) * t,
+                    )
+                }
+            }
+        }
         val modelEnd = ForecastCurve.MODEL_MAX_HOURS * 60
         clipRect(pastW, priceTop, plotW, priceBot) {
             // 80% range band (statistical range beyond 7 days)
