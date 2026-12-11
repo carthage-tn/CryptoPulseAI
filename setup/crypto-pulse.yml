@@ -16,9 +16,9 @@ permissions:
   contents: write
 
 # The model inside the app comes from THIS release (not the newest one).
-# To use another model, change the tag here (for example v1.0.2).
+# To use another model, change the tag here (for example v1.0.12).
 env:
-  MODEL_TAG: v1.0.3
+  MODEL_TAG: v1.0.12
 
 concurrency:
   group: crypto-pulse

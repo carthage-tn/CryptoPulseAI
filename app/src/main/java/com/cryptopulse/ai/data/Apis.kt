@@ -1,258 +1,221 @@
 package com.cryptopulse.ai.data
 
-import android.util.Xml
 import com.cryptopulse.ai.engine.Candle
-import org.json.JSONArray
+import com.cryptopulse.ai.ui.Fmt
 import org.json.JSONObject
-import org.xmlpull.v1.XmlPullParser
 import java.net.URLEncoder
-import java.text.SimpleDateFormat
-import java.util.Locale
 
-data class Ticker(
-    val base: String,
-    val last: Double,
-    val changePct: Double,
-    val high24: Double,
-    val low24: Double,
-    val baseVolume: Double,
-    val quoteVolume: Double,
-    val bid: Double,
-    val ask: Double,
-)
-
-data class PairInfo(val base: String, val name: String, val tradable: Boolean)
-
-data class ChartCandle(val c: Candle, val closed: Boolean)
-
-data class FuturesInfo(val fundingRate: Double?, val openInterestUsd: Double?, val longShortRatio: Double?)
-
-data class CoinInfo(
-    val id: String,
+/** Quote summary for the list (from the 1-year daily chart). */
+data class Quote(
+    val symbol: String,
     val name: String,
-    val rank: Int?,
-    val marketCap: Double?,
-    val fdv: Double?,
-    val circulating: Double?,
-    val total: Double?,
-    val max: Double?,
-    val ath: Double?,
-    val athDate: String?,
-    val atl: Double?,
-    val atlDate: String?,
-    val genesis: String?,
-    val description: String,
-    val links: List<Pair<String, String>>,
-)
+    val currency: String,
+    val price: Double,
+    val prevClose: Double,
+    val ret1y: Double?,
+    val exchange: String,
+) {
+    val dayPct: Double get() = if (prevClose > 0) (price / prevClose - 1.0) * 100.0 else 0.0
+}
 
-data class NewsItem(val title: String, val link: String, val source: String, val time: Long, val matchesCoin: Boolean)
+data class SearchHit(val symbol: String, val name: String, val exchange: String)
 
-data class FearGreed(val value: Int, val label: String)
+/** Daily bars + metadata from Yahoo Finance's public chart endpoint (no key). */
+class YahooApi(private val net: Net) {
+    private val hosts = listOf("https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com")
 
-private fun JSONObject.dbl(k: String): Double = optString(k, "").toDoubleOrNull() ?: Double.NaN
-
-/** Gate.io public Spot / Futures API v4 — no key needed. */
-class GateApi(private val net: Net) {
-    private val host = "https://api.gateio.ws/api/v4"
-
-    /** All USDT tickers (about 1 MB — used for search only). */
-    suspend fun tickers(): Pair<List<Ticker>, Fetched> = parseTickers(net.get("$host/spot/tickers"))
-
-    /** One pair's ticker (small request, used for live prices). */
-    suspend fun ticker(base: String): Pair<Ticker?, Fetched> {
-        val (l, f) = parseTickers(net.get("$host/spot/tickers?currency_pair=${base}_USDT"))
-        return l.firstOrNull() to f
-    }
-
-    private fun parseTickers(f: Fetched): Pair<List<Ticker>, Fetched> {
-        val arr = JSONArray(f.text)
-        val out = ArrayList<Ticker>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            val pair = o.optString("currency_pair")
-            if (!pair.endsWith("_USDT")) continue
-            out += Ticker(
-                base = pair.removeSuffix("_USDT"),
-                last = o.dbl("last"), changePct = o.dbl("change_percentage"),
-                high24 = o.dbl("high_24h"), low24 = o.dbl("low_24h"),
-                baseVolume = o.dbl("base_volume"), quoteVolume = o.dbl("quote_volume"),
-                bid = o.dbl("highest_bid"), ask = o.dbl("lowest_ask"),
-            )
+    private suspend fun chartText(symbol: String, range: String): Fetched {
+        val sym = URLEncoder.encode(symbol, "UTF-8")
+        var last: Exception? = null
+        for (h in hosts) {
+            try {
+                return net.get("$h/v8/finance/chart/$sym?range=$range&interval=1d&includeAdjustedClose=true")
+            } catch (e: ApiException) {
+                last = e
+                if (e.code == 404) break
+            } catch (e: OfflineException) {
+                last = e
+            }
         }
-        return out to f
+        throw last ?: OfflineException("offline")
     }
 
-    suspend fun pairs(): List<PairInfo> {
-        val arr = JSONArray(net.get("$host/spot/currency_pairs").text)
-        val out = ArrayList<PairInfo>(arr.length())
+    /** Adjusted daily bars, oldest first; today's possibly unfinished bar is dropped (same as ml/yahoo.py). */
+    suspend fun daily(symbol: String, range: String = "max"): List<Candle> =
+        parseBars(chartText(symbol, range).text)
+
+    suspend fun quote(symbol: String): Quote {
+        val text = chartText(symbol, "1y").text
+        val meta = JSONObject(text).getJSONObject("chart").getJSONArray("result").getJSONObject(0).getJSONObject("meta")
+        val bars = parseBars(text, dropToday = false)
+        val price = meta.optDouble("regularMarketPrice", Double.NaN).takeIf { !it.isNaN() } ?: bars.lastOrNull()?.c
+            ?: throw ApiException(404, "no price")
+        val prev = meta.optDouble("chartPreviousClose", Double.NaN).takeIf { !it.isNaN() }
+            ?: bars.getOrNull(bars.size - 2)?.c ?: price
+        val ret = if (bars.size > 200) (bars.last().c / bars.first().c - 1.0) * 100.0 else null
+        return Quote(
+            symbol = symbol,
+            name = meta.optString("longName", meta.optString("shortName", symbol)).ifBlank { symbol },
+            currency = meta.optString("currency", ""),
+            price = price, prevClose = prev, ret1y = ret,
+            exchange = meta.optString("fullExchangeName", meta.optString("exchangeName", "")),
+        )
+    }
+
+    suspend fun search(q: String): List<SearchHit> {
+        val enc = URLEncoder.encode(q, "UTF-8")
+        val text = net.get("${hosts[1]}/v1/finance/search?q=$enc&quotesCount=12&newsCount=0", allowCache = false).text
+        val arr = JSONObject(text).optJSONArray("quotes") ?: return emptyList()
+        val out = ArrayList<SearchHit>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            if (o.optString("quote") != "USDT") continue
-            out += PairInfo(o.optString("base"), o.optString("base_name", ""), o.optString("trade_status") == "tradable")
+            if (o.optString("quoteType") != "EQUITY") continue
+            val sym = o.optString("symbol")
+            if (sym.isBlank()) continue
+            out += SearchHit(sym, o.optString("longname", o.optString("shortname", sym)), o.optString("exchDisp"))
         }
         return out
     }
 
-    /** Most recent candles, oldest first. interval: 1m 15m 1h 4h 1d 7d. Max 1000. */
-    suspend fun candles(base: String, interval: String, limit: Int): List<ChartCandle> {
-        val f = net.get("$host/spot/candlesticks?currency_pair=${base}_USDT&interval=$interval&limit=$limit")
-        return parseCandles(f.text)
-    }
-
-    /**
-     * Latest perpetual funding settlements for BASE_USDT, ascending (unix seconds, rate).
-     * Empty when the coin has no perpetual or the call fails: the model then runs with has_fund = 0,
-     * exactly as it was trained for such coins.
-     */
-    suspend fun funding(base: String): List<Pair<Long, Double>> = runCatching {
-        val arr = JSONArray(net.get("$host/futures/usdt/funding_rate?contract=${base}_USDT&limit=30").text)
-        val out = ArrayList<Pair<Long, Double>>(arr.length())
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            out += o.getLong("t") to o.getString("r").toDouble()
+    companion object {
+        fun parseBars(text: String, dropToday: Boolean = true): List<Candle> {
+            val res = JSONObject(text).optJSONObject("chart")?.optJSONArray("result")
+            if (res == null || res.length() == 0) throw ApiException(404, "no result")
+            val r0 = res.getJSONObject(0)
+            val ts = r0.optJSONArray("timestamp") ?: return emptyList()
+            val ind = r0.getJSONObject("indicators")
+            val q = ind.getJSONArray("quote").getJSONObject(0)
+            val adj = ind.optJSONArray("adjclose")?.optJSONObject(0)?.optJSONArray("adjclose")
+            val o = q.optJSONArray("open"); val h = q.optJSONArray("high"); val l = q.optJSONArray("low")
+            val c = q.optJSONArray("close"); val v = q.optJSONArray("volume")
+            if (o == null || h == null || l == null || c == null) return emptyList()
+            val out = ArrayList<Candle>(ts.length())
+            var lastDay = Long.MIN_VALUE
+            for (i in 0 until ts.length()) {
+                if (o.isNull(i) || h.isNull(i) || l.isNull(i) || c.isNull(i)) continue
+                val cl = c.getDouble(i)
+                if (cl <= 0.0) continue
+                val a = if (adj != null && i < adj.length() && !adj.isNull(i)) adj.getDouble(i) else cl
+                val f = a / cl
+                val t = ts.getLong(i)
+                val day = t / 86400L
+                if (day == lastDay) continue
+                lastDay = day
+                val vol = if (v != null && i < v.length() && !v.isNull(i)) v.getDouble(i) else 0.0
+                out += Candle(t, o.getDouble(i) * f, h.getDouble(i) * f, l.getDouble(i) * f, a, vol)
+            }
+            if (dropToday && out.isNotEmpty() && out.last().t / 86400L >= System.currentTimeMillis() / 1000L / 86400L) {
+                out.removeAt(out.size - 1)
+            }
+            return out
         }
-        out.sortBy { it.first }
-        out as List<Pair<Long, Double>>
-    }.getOrDefault(emptyList())
-
-    /** Candles in a time range (unix seconds), max 1000 points. */
-    suspend fun candlesRange(base: String, interval: String, from: Long, to: Long): List<ChartCandle> {
-        val f = net.get("$host/spot/candlesticks?currency_pair=${base}_USDT&interval=$interval&from=$from&to=$to", allowCache = false)
-        return parseCandles(f.text)
-    }
-
-    private fun parseCandles(text: String): List<ChartCandle> {
-        val arr = JSONArray(text)
-        val out = ArrayList<ChartCandle>(arr.length())
-        for (i in 0 until arr.length()) {
-            val r = arr.getJSONArray(i)
-            // [t, quote_volume, close, high, low, open, base_volume, window_closed]
-            val closed = r.length() < 8 || r.optString(7) == "true"
-            out += ChartCandle(
-                Candle(
-                    t = r.getString(0).toLong(),
-                    o = r.getString(5).toDouble(), h = r.getString(3).toDouble(),
-                    l = r.getString(4).toDouble(), c = r.getString(2).toDouble(),
-                    v = r.getString(1).toDouble(),
-                ), closed,
-            )
-        }
-        return out.sortedBy { it.c.t }
-    }
-
-    suspend fun futures(base: String): FuturesInfo? {
-        val c = runCatching { JSONObject(net.get("$host/futures/usdt/contracts/${base}_USDT").text) }.getOrNull() ?: return null
-        val stats = runCatching {
-            JSONArray(net.get("$host/futures/usdt/contract_stats?contract=${base}_USDT&interval=1h&limit=1").text)
-        }.getOrNull()
-        val s = if (stats != null && stats.length() > 0) stats.getJSONObject(stats.length() - 1) else null
-        return FuturesInfo(
-            fundingRate = c.optString("funding_rate").toDoubleOrNull(),
-            openInterestUsd = s?.optString("open_interest_usd")?.toDoubleOrNull(),
-            longShortRatio = s?.optString("lsr_account")?.toDoubleOrNull(),
-        )
     }
 }
 
-/** Coin facts (CoinGecko), market mood (alternative.me) and news (RSS). */
-class InfoApi(private val net: Net) {
+/** One fundamentals line with a plain colour grade: 1 good, 0 neutral, -1 weak. Descriptive only, never a forecast. */
+data class FundItem(val label: String, val value: String, val grade: Int, val note: String)
 
-    suspend fun coinInfo(symbol: String): CoinInfo? {
-        val q = URLEncoder.encode(symbol, "UTF-8")
-        val s = JSONObject(net.get("https://api.coingecko.com/api/v3/search?query=$q").text)
-        val coins = s.optJSONArray("coins") ?: return null
-        var best: JSONObject? = null
-        for (i in 0 until coins.length()) {
-            val o = coins.getJSONObject(i)
-            if (!o.optString("symbol").equals(symbol, ignoreCase = true)) continue
-            val r = o.optInt("market_cap_rank", Int.MAX_VALUE).let { if (it == 0) Int.MAX_VALUE else it }
-            val br = best?.optInt("market_cap_rank", Int.MAX_VALUE)?.let { if (it == 0) Int.MAX_VALUE else it } ?: Int.MAX_VALUE
-            if (best == null || r < br) best = o
-        }
-        val id = best?.optString("id") ?: return null
-        val d = JSONObject(net.get("https://api.coingecko.com/api/v3/coins/$id?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false&sparkline=false").text)
-        val md = d.optJSONObject("market_data")
-        fun usd(k: String): Double? = md?.optJSONObject(k)?.let { if (it.has("usd") && !it.isNull("usd")) it.getDouble("usd") else null }
-        fun num(k: String): Double? = if (md != null && md.has(k) && !md.isNull(k)) md.getDouble(k) else null
-        fun date(k: String): String? = md?.optJSONObject(k)?.optString("usd")?.take(10)?.ifBlank { null }
-        val links = ArrayList<Pair<String, String>>()
-        d.optJSONObject("links")?.let { l ->
-            l.optJSONArray("homepage")?.optString(0)?.takeIf { it.isNotBlank() }?.let { links += "الموقع الرسمي" to it }
-            l.optJSONArray("blockchain_site")?.optString(0)?.takeIf { it.isNotBlank() }?.let { links += "مستكشف الكتل" to it }
-            l.optJSONObject("repos_url")?.optJSONArray("github")?.optString(0)?.takeIf { it.isNotBlank() }?.let { links += "GitHub" to it }
-            l.optString("whitepaper").takeIf { it.isNotBlank() && it != "null" }?.let { links += "الورقة البيضاء" to it }
-        }
-        val desc = d.optJSONObject("description")?.let { it.optString("ar").ifBlank { it.optString("en") } } ?: ""
-        return CoinInfo(
-            id = id, name = d.optString("name"),
-            rank = if (d.has("market_cap_rank") && !d.isNull("market_cap_rank")) d.getInt("market_cap_rank") else null,
-            marketCap = usd("market_cap"), fdv = usd("fully_diluted_valuation"),
-            circulating = num("circulating_supply"), total = num("total_supply"), max = num("max_supply"),
-            ath = usd("ath"), athDate = date("ath_date"), atl = usd("atl"), atlDate = date("atl_date"),
-            genesis = d.optString("genesis_date").takeIf { it.isNotBlank() && it != "null" },
-            description = desc.replace(Regex("<[^>]*>"), "").trim(),
-            links = links,
-        )
-    }
+data class Fundamentals(val items: List<FundItem>, val period: String, val source: String)
 
-    suspend fun fearGreed(): FearGreed? {
-        val o = JSONObject(net.get("https://api.alternative.me/fng/?limit=1").text)
-        val d = o.optJSONArray("data")?.optJSONObject(0) ?: return null
-        return FearGreed(d.optString("value").toIntOrNull() ?: return null, d.optString("value_classification"))
-    }
+/** US company fundamentals from SEC EDGAR "company facts" (free, no key). */
+class SecApi(private val net: Net) {
+    private val headers = mapOf("User-Agent" to "StockPulseAI/1.0 (carthage-tn@users.noreply.github.com)")
+    private var tickerMap: Map<String, Long>? = null
 
-    private val feeds = listOf(
-        "Cointelegraph" to "https://cointelegraph.com/rss",
-        "CoinDesk" to "https://www.coindesk.com/arc/outboundfeeds/rss/",
-        "Decrypt" to "https://decrypt.co/feed",
-    )
-
-    suspend fun news(symbol: String, name: String?): List<NewsItem> {
-        val words = listOfNotNull(symbol, name).filter { it.length >= 3 }.map { it.lowercase() }
-        val all = ArrayList<NewsItem>()
-        for ((src, url) in feeds) {
-            val text = runCatching { net.get(url).text }.getOrNull() ?: continue
-            all += runCatching { parseRss(text, src, words) }.getOrDefault(emptyList())
-        }
-        return all.distinctBy { it.link }.sortedWith(compareByDescending<NewsItem> { it.matchesCoin }.thenByDescending { it.time }).take(40)
-    }
-
-    private fun parseRss(xml: String, source: String, words: List<String>): List<NewsItem> {
-        val p = Xml.newPullParser()
-        p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        p.setInput(xml.reader())
-        val out = ArrayList<NewsItem>()
-        var inItem = false
-        var title = ""
-        var link = ""
-        var date = ""
-        var tag = ""
-        val fmt = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss Z", Locale.ENGLISH)
-        while (p.eventType != XmlPullParser.END_DOCUMENT) {
-            when (p.eventType) {
-                XmlPullParser.START_TAG -> {
-                    tag = p.name
-                    if (tag == "item") { inItem = true; title = ""; link = ""; date = "" }
-                }
-                XmlPullParser.TEXT, XmlPullParser.CDSECT -> if (inItem) when (tag) {
-                    "title" -> title += p.text
-                    "link" -> link += p.text
-                    "pubDate" -> date += p.text
-                }
-                XmlPullParser.END_TAG -> {
-                    if (p.name == "item" && inItem) {
-                        val t = title.trim()
-                        val low = " " + t.lowercase() + " "
-                        val match = words.any { w -> Regex("[^a-z0-9]" + Regex.escape(w) + "[^a-z0-9]").containsMatchIn(low) }
-                        val time = runCatching { fmt.parse(date.trim())!!.time }.getOrDefault(0L)
-                        if (t.isNotEmpty() && link.isNotBlank()) out += NewsItem(t, link.trim(), source, time, match)
-                        inItem = false
-                    }
-                    tag = ""
-                }
+    private suspend fun cik(symbol: String): Long? {
+        if (tickerMap == null) {
+            val text = net.get("https://www.sec.gov/files/company_tickers.json", headers = headers).text
+            val j = JSONObject(text)
+            val m = HashMap<String, Long>()
+            for (k in j.keys()) {
+                val o = j.getJSONObject(k)
+                m[o.getString("ticker").uppercase()] = o.getLong("cik_str")
             }
-            p.nextToken()
+            tickerMap = m
         }
-        return out
+        val m = tickerMap!!
+        val up = symbol.uppercase()
+        return m[up] ?: m[up.replace('.', '-')]
+    }
+
+    /** Null when the company is not in the SEC list (non-US) or reports too little data. */
+    suspend fun fundamentals(symbol: String, price: Double): Fundamentals? {
+        val cik = cik(symbol) ?: return null
+        val text = net.get("https://data.sec.gov/api/xbrl/companyfacts/CIK%010d.json".format(cik), headers = headers).text
+        val facts = JSONObject(text).optJSONObject("facts")?.optJSONObject("us-gaap") ?: return null
+
+        data class Pt(val end: String, val v: Double, val start: String?)
+
+        fun series(vararg names: String, unit: String = "USD"): List<Pt> {
+            for (n in names) {
+                val arr = facts.optJSONObject(n)?.optJSONObject("units")?.optJSONArray(unit) ?: continue
+                val out = ArrayList<Pt>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val form = o.optString("form")
+                    if (form != "10-K" && form != "10-Q") continue
+                    out += Pt(o.getString("end"), o.getDouble("val"), o.optString("start").ifBlank { null })
+                }
+                if (out.isNotEmpty()) return out
+            }
+            return emptyList()
+        }
+
+        fun days(a: String, b: String): Long =
+            (java.time.LocalDate.parse(b).toEpochDay() - java.time.LocalDate.parse(a).toEpochDay())
+
+        /** Full-year (about 365 days) values keyed by period end, newest last. */
+        fun annual(p: List<Pt>): List<Pair<String, Double>> =
+            p.filter { it.start != null && days(it.start, it.end) in 340..380 }
+                .groupBy { it.end }.map { (e, l) -> e to l.last().v }.sortedBy { it.first }
+
+        fun instant(p: List<Pt>): List<Pair<String, Double>> =
+            p.groupBy { it.end }.map { (e, l) -> e to l.last().v }.sortedBy { it.first }
+
+        val revenue = annual(series("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet"))
+        val income = annual(series("NetIncomeLoss"))
+        val eps = annual(series("EarningsPerShareDiluted", unit = "USD/shares"))
+        val equity = instant(series("StockholdersEquity"))
+        val liabilities = instant(series("Liabilities"))
+
+        val items = ArrayList<FundItem>()
+        var period = ""
+        if (revenue.isNotEmpty()) period = revenue.last().first
+
+        if (revenue.isNotEmpty() && income.isNotEmpty()) {
+            val m = income.last().second / revenue.last().second * 100.0
+            items += FundItem("هامش الربح الصافي", Fmt.pct(m, sign = false, digits = 1), if (m >= 15) 1 else if (m >= 5) 0 else -1,
+                "كم يبقى ربحاً من كل 100 من المبيعات")
+        }
+        if (revenue.size >= 2) {
+            val g = (revenue.last().second / revenue[revenue.size - 2].second - 1.0) * 100.0
+            items += FundItem("نمو المبيعات (سنة)", Fmt.pct(g, digits = 1), if (g >= 8) 1 else if (g >= 0) 0 else -1, "مقارنة بالسنة السابقة")
+        }
+        if (eps.size >= 2 && eps[eps.size - 2].second > 0) {
+            val g = (eps.last().second / eps[eps.size - 2].second - 1.0) * 100.0
+            items += FundItem("نمو ربح السهم (سنة)", Fmt.pct(g, digits = 1), if (g >= 8) 1 else if (g >= 0) 0 else -1, "ربح السهم المخفّف مقارنة بالسنة السابقة")
+        }
+        if (income.isNotEmpty() && equity.isNotEmpty() && equity.last().second > 0) {
+            val roe = income.last().second / equity.last().second * 100.0
+            items += FundItem("العائد على حقوق المساهمين", Fmt.pct(roe, sign = false, digits = 1), if (roe >= 15) 1 else if (roe >= 5) 0 else -1,
+                "كفاءة استخدام أموال المساهمين")
+        }
+        if (liabilities.isNotEmpty() && equity.isNotEmpty() && equity.last().second > 0) {
+            val d = liabilities.last().second / equity.last().second
+            items += FundItem("الديون ÷ حقوق المساهمين", String.format(java.util.Locale.US, "%.2f", d), if (d <= 1.0) 1 else if (d <= 2.5) 0 else -1,
+                "كلما قلّ كان أمتن")
+        }
+        if (eps.isNotEmpty() && price > 0) {
+            val e = eps.last().second
+            if (e > 0) {
+                val pe = price / e
+                items += FundItem("مكرّر الربحية (P/E)", String.format(java.util.Locale.US, "%.1f", pe), if (pe <= 18) 1 else if (pe <= 35) 0 else -1,
+                    "السعر ÷ ربح السهم لآخر سنة مالية")
+            } else {
+                items += FundItem("مكرّر الربحية (P/E)", "شركة خاسرة", -1, "ربح السهم سالب")
+            }
+        }
+        if (items.isEmpty()) return null
+        return Fundamentals(items, period, "SEC EDGAR")
     }
 }

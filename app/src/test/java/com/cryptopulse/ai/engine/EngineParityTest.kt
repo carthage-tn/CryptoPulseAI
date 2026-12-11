@@ -8,7 +8,7 @@ import kotlin.math.max
 
 /**
  * Proves the phone computes exactly what ml/engine.py computes:
- * same gap filling, same 45 features, same tree probabilities.
+ * same 38 daily features, market alignment by day, same tree probabilities.
  * Data files come from ml/make_parity.py.
  */
 class EngineParityTest {
@@ -22,28 +22,21 @@ class EngineParityTest {
     }
 
     private fun load(): Pair<List<Candle>, Map<Long, Double>> {
-        val btc = ArrayList<Candle>()
-        val coin = ArrayList<Candle>()
+        val mkt = HashMap<Long, Double>()
+        val stock = ArrayList<Candle>()
         for (line in res("candles.csv").lines()) {
             if (line.isBlank()) continue
             val p = line.split(',')
             val cd = Candle(p[1].toLong(), p[2].toDouble(), p[3].toDouble(), p[4].toDouble(), p[5].toDouble(), p[6].toDouble())
-            if (p[0] == "BTC") btc += cd else coin += cd
+            if (p[0] == "MKT") mkt[cd.t / 86400L] = cd.c else stock += cd
         }
-        val btcMap = Features.fillGaps(btc).associate { it.t to it.c }
-        return Features.fillGaps(coin) to btcMap
+        return stock to mkt
     }
-
-    private fun loadFunding(): List<Pair<Long, Double>> =
-        res("funding.csv").lines().filter { it.isNotBlank() }.map {
-            val p = it.split(',')
-            p[0].toLong() to p[1].toDouble()
-        }
 
     @Test
     fun featuresMatchPython() {
         val (candles, btc) = load()
-        val rows = Features.build(candles, btc, loadFunding())
+        val rows = Features.build(candles, btc)
         val lines = res("features.csv").lines().filter { it.isNotBlank() }
         assertEquals(lines[0].toInt(), rows.size)
         var checked = 0
@@ -60,7 +53,7 @@ class EngineParityTest {
     @Test
     fun probabilitiesMatchPython() {
         val (candles, btc) = load()
-        val rows = Features.build(candles, btc, loadFunding())
+        val rows = Features.build(candles, btc)
         val model = PredictionModel.parse(res("model.txt"))
         var checked = 0
         for (line in res("proba.csv").lines()) {
@@ -68,7 +61,7 @@ class EngineParityTest {
             val p = line.split(',')
             val i = p[0].toInt()
             val h = p[1].toInt()
-            val hm = model.horizons.first { it.hours == h }
+            val hm = model.horizons.first { it.days == h }
             val got = hm.trees.proba(rows[i])
             for (k in 0..2) assertTrue("row $i h=$h class $k", close(got[k], p[2 + k].toDouble(), 1e-9))
             assertEquals(1.0, got.sum(), 1e-12)

@@ -45,7 +45,7 @@ class TreeSet(
 }
 
 class HorizonModel(
-    val hours: Int,
+    val days: Int,
     val trees: TreeSet,
     val classMeansZ: DoubleArray,
     val rangeLoZ: Double,
@@ -108,7 +108,7 @@ class PredictionModel(val trainedAt: String, val horizons: List<HorizonModel>) {
                     leaf[t] = a; fe[t] = b; th[t] = c; ml[t] = d; le[t] = e; ri[t] = f; va2[t] = g
                 }
                 out += HorizonModel(
-                    hours = h,
+                    days = h,
                     trees = TreeSet(base, tc, leaf.requireNoNulls(), fe.requireNoNulls(), th.requireNoNulls(),
                         ml.requireNoNulls(), le.requireNoNulls(), ri.requireNoNulls(), va2.requireNoNulls()),
                     classMeansZ = cm, rangeLoZ = rg[0], rangeHiZ = rg[1],
@@ -124,7 +124,7 @@ class PredictionModel(val trainedAt: String, val horizons: List<HorizonModel>) {
 
 /** Forecast for one horizon. Probabilities are 0..1 and sum to 1. */
 data class Forecast(
-    val hours: Int,
+    val days: Int,
     val pDown: Double,
     val pSide: Double,
     val pUp: Double,
@@ -154,18 +154,17 @@ object Predictor {
     fun predict(
         model: PredictionModel,
         candles: List<Candle>,
-        btcCloseByT: Map<Long, Double>,
-        fund: List<Pair<Long, Double>> = emptyList(),
+        mktByDay: Map<Long, Double>,
     ): List<Forecast>? {
         if (candles.size < Features.MIN_CANDLES) return null
-        val rows = Features.build(candles, btcCloseByT, fund)
+        val rows = Features.build(candles, mktByDay)
         val x = rows.last()
         if (!Features.rowOk(x)) return null
         val price = candles.last().c
-        val vol24 = x[19]
+        val vol21 = x[19]
         return model.horizons.map { hm ->
             val p = hm.trees.proba(x)
-            val sigma = vol24 * sqrt(hm.hours.toDouble())
+            val sigma = vol21 * sqrt(hm.days.toDouble())
             var ez = 0.0
             for (k in 0..2) ez += p[k] * hm.classMeansZ[k]
             val top = maxOf(p[0], p[1], p[2])
@@ -175,12 +174,12 @@ object Predictor {
             }
             val cls = if (p[2] >= p[1] && p[2] >= p[0]) 2 else if (p[0] >= p[1]) 0 else 1
             Forecast(
-                hours = hm.hours, pDown = p[0], pSide = p[1], pUp = p[2], predictedClass = cls,
+                days = hm.days, pDown = p[0], pSide = p[1], pUp = p[2], predictedClass = cls,
                 priceNow = price,
                 expectedPrice = price * exp(ez * sigma),
                 lowPrice = price * exp(hm.rangeLoZ * sigma),
                 highPrice = price * exp(hm.rangeHiZ * sigma),
-                thresholdLog = Features.threshold(vol24, hm.hours),
+                thresholdLog = Features.threshold(vol21, hm.days),
                 historicalAccuracy = hm.calibAcc[b], historicalCount = hm.calibN[b],
                 validationAccuracy = hm.validationAccuracy, validationBaseline = hm.validationBaseline,
                 beatsBaseline = hm.beatsBaseline,

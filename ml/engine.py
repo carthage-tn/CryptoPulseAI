@@ -1,5 +1,5 @@
 """
-Crypto Pulse AI — shared analysis engine (Python side).
+Stock Pulse AI — shared analysis engine (Python side), DAILY bars.
 
 Every formula here is mirrored line-for-line in
 app/src/main/java/com/cryptopulse/ai/engine/*.kt
@@ -7,29 +7,29 @@ A parity test (ml/make_parity.py + Kotlin EngineParityTest) checks that both
 sides give the same features and the same probabilities.
 
 Rules that prevent look-ahead (data leakage):
-  * A feature at candle i uses only candles 0..i (closed candles only).
-  * A label at candle i uses close[i + h]; rows without that future are dropped.
+  * A feature at bar i uses only bars 0..i (closed daily bars only).
+  * A label at bar i uses close[i + h]; rows without that future are dropped.
+What is predicted: performance of the stock RELATIVE to the market (SPY) over h trading days,
+plus the stock's own 80% price range.
 """
 import math
 import numpy as np
 
-HORIZONS = [1, 3, 6, 12, 24, 72, 168]          # hours
-CLASSES = ["down", "side", "up"]                # class index 0, 1, 2
-MIN_CANDLES = 220                               # warm-up needed for EMA200 etc.
+HORIZONS = [21, 63, 126, 252]                   # trading days: ~1, 3, 6, 12 months
+CLASSES = ["down", "side", "up"]                # class index 0 (lags market), 1 (in line), 2 (beats market)
+MIN_CANDLES = 300                               # warm-up (252-day features + EMA200 settling)
 
 FEATURES = [
-    "r1", "r3", "r6", "r12", "r24", "r72",
+    "r1", "r5", "r21", "r63", "r126", "r252",
     "rsi14", "macd", "macd_sig", "macd_hist",
     "d_ema20", "d_ema50", "d_ema200", "ema20_slope5", "ema50_slope10",
     "bb_pctb", "bb_width", "atr14", "stoch14",
-    "vol24", "vol72", "vol_ratio", "vratio20", "vtrend",
-    "d_hi48", "d_lo48", "d_hi168", "d_lo168",
-    "btc_r1", "btc_r6", "btc_r24", "btc_rsi", "corr72",
-    "hour_sin", "hour_cos",
-    "fund_last", "fund_avg3", "fund_chg", "has_fund",
-    "r168", "vol168", "park24", "dow_sin", "dow_cos", "rel24",
+    "vol21", "vol63", "vol_ratio", "vratio20", "vtrend",
+    "d_hi252", "d_lo252", "d_hi63", "d_lo63",
+    "mkt_r5", "mkt_r21", "mkt_r63", "mkt_rsi", "corr63",
+    "season_sin", "season_cos",
+    "rel21", "rel63", "rel126",
 ]
-FUND_MAX_AGE = 10 * 3600     # funding older than this (s) before the candle close counts as missing
 NAN = float("nan")
 
 
@@ -151,38 +151,13 @@ def corr_at(a, b, i, p):
     return cov / math.sqrt(va * vb)
 
 
-# --------------------------------------------------------------- gap filling
-def fill_gaps(candles):
-    """
-    candles: list of (t, o, h, l, c, v) sorted by t, one per hour.
-    Missing hours (no trades) become flat candles at the previous close with
-    volume 0, so every series is a continuous hourly grid.
-    """
-    out = []
-    for cd in candles:
-        if out:
-            prev = out[-1]
-            t = prev[0] + 3600
-            while t < cd[0]:
-                pc = prev[4]
-                out.append((t, pc, pc, pc, pc, 0.0))
-                prev = out[-1]
-                t += 3600
-            if cd[0] <= prev[0]:
-                continue
-        out.append(tuple(cd))
-    return out
-
-
 # ------------------------------------------------------------------ features
-def build_features(t, o, h, l, c, v, btc_close_by_t, fund=None):
+def build_features(t, o, h, l, c, v, mkt_close_by_day):
     """
-    t: list[int] open time (unix seconds, UTC) of closed 1h candles, ascending.
-    btc_close_by_t: dict {t: BTC close}. For BTC itself pass its own closes.
-    fund: ascending list of (unix_time, funding_rate) from Gate futures, or None when the coin
-    has no perpetual. Only settlements at or before the candle close are used (no look-ahead).
-    The 4 funding features are never NaN: no/old data -> zeros with has_fund = 0.
-    Returns list of rows (list[float]); a row may contain NaN during warm-up.
+    t: list[int] open time (unix seconds, UTC) of closed DAILY bars, ascending.
+    mkt_close_by_day: dict {t // 86400: market (SPY) adjusted close}.
+    Returns list of rows (list[float]); a row may contain NaN during warm-up or when the market
+    has no bar on that day.
     """
     n = len(c)
     r = log_returns(c)
@@ -193,19 +168,12 @@ def build_features(t, o, h, l, c, v, btc_close_by_t, fund=None):
     rs = rsi(c, 14)
     at = atr(h, l, c, 14)
 
-    bc = [btc_close_by_t.get(ti, NAN) for ti in t]
+    bc = [mkt_close_by_day.get(ti // 86400, NAN) for ti in t]
     br = [NAN] * n
     for i in range(1, n):
         if not (math.isnan(bc[i]) or math.isnan(bc[i - 1])):
             br[i] = math.log(bc[i] / bc[i - 1])
-    # BTC RSI on the BTC closes aligned to this coin (computed on the BTC
-    # series only where it is continuous from the start of the window).
     b_rsi = _rsi_aligned(bc)
-
-    fund = fund or []
-    fts = [x[0] for x in fund]
-    fsc = [x[1] * 1e4 for x in fund]          # basis points per settlement
-    fp = 0
 
     rows = []
     for i in range(n):
@@ -219,7 +187,7 @@ def build_features(t, o, h, l, c, v, btc_close_by_t, fund=None):
                 return NAN
             return math.log(bc[i] / bc[i - k])
 
-        f[0], f[1], f[2], f[3], f[4], f[5] = lr(1), lr(3), lr(6), lr(12), lr(24), lr(72)
+        f[0], f[1], f[2], f[3], f[4], f[5] = lr(1), lr(5), lr(21), lr(63), lr(126), lr(252)
         f[6] = rs[i]
         f[7] = macd[i] / c[i]
         f[8] = sig[i] / c[i]
@@ -243,54 +211,32 @@ def build_features(t, o, h, l, c, v, btc_close_by_t, fund=None):
             ll = min(l[i - 13:i + 1])
             f[18] = 0.5 if hh == ll else (c[i] - ll) / (hh - ll)
 
-        v24 = std_at(r, i, 24) if i >= 24 else NAN
-        v72 = std_at(r, i, 72) if i >= 72 else NAN
-        f[19] = v24
-        f[20] = v72
-        f[21] = v24 / v72 if (not math.isnan(v24) and not math.isnan(v72) and v72 > 0) else NAN
+        v21 = std_at(r, i, 21) if i >= 21 else NAN
+        v63 = std_at(r, i, 63) if i >= 63 else NAN
+        f[19] = v21
+        f[20] = v63
+        f[21] = v21 / v63 if (not math.isnan(v21) and not math.isnan(v63) and v63 > 0) else NAN
         mv20 = sma_at(v, i, 20)
         mv5 = sma_at(v, i, 5)
         if not math.isnan(mv20):
             f[22] = math.log((v[i] + 1.0) / (mv20 + 1.0))
             f[23] = math.log((mv5 + 1.0) / (mv20 + 1.0))
-        if i >= 47:
-            f[24] = c[i] / max(h[i - 47:i + 1]) - 1.0
-            f[25] = c[i] / min(l[i - 47:i + 1]) - 1.0
-        if i >= 167:
-            f[26] = c[i] / max(h[i - 167:i + 1]) - 1.0
-            f[27] = c[i] / min(l[i - 167:i + 1]) - 1.0
+        if i >= 251:
+            f[24] = c[i] / max(h[i - 251:i + 1]) - 1.0
+            f[25] = c[i] / min(l[i - 251:i + 1]) - 1.0
+        if i >= 62:
+            f[26] = c[i] / max(h[i - 62:i + 1]) - 1.0
+            f[27] = c[i] / min(l[i - 62:i + 1]) - 1.0
 
-        f[28], f[29], f[30] = blr(1), blr(6), blr(24)
+        f[28], f[29], f[30] = blr(5), blr(21), blr(63)
         f[31] = b_rsi[i]
-        f[32] = corr_at(r, br, i, 72) if i >= 72 else NAN
-        hour = (t[i] // 3600) % 24
-        f[33] = math.sin(2.0 * math.pi * hour / 24.0)
-        f[34] = math.cos(2.0 * math.pi * hour / 24.0)
-
-        close_t = t[i] + 3600
-        while fp < len(fts) and fts[fp] <= close_t:
-            fp += 1
-        if fp >= 3 and close_t - fts[fp - 1] <= FUND_MAX_AGE:
-            f[35] = fsc[fp - 1]
-            f[36] = (fsc[fp - 3] + fsc[fp - 2] + fsc[fp - 1]) / 3.0
-            f[37] = fsc[fp - 1] - fsc[fp - 2]
-            f[38] = 1.0
-        else:
-            f[35] = f[36] = f[37] = 0.0
-            f[38] = 0.0
-
-        f[39] = lr(168)
-        f[40] = std_at(r, i, 168) if i >= 168 else NAN
-        if i >= 23:
-            sp = 0.0
-            for j in range(i - 23, i + 1):
-                x = math.log(h[j] / l[j])
-                sp += x * x
-            f[41] = math.sqrt(sp / 24.0 / (4.0 * math.log(2.0)))
-        dow = ((t[i] // 86400) + 3) % 7
-        f[42] = math.sin(2.0 * math.pi * dow / 7.0)
-        f[43] = math.cos(2.0 * math.pi * dow / 7.0)
-        f[44] = f[4] - f[30]
+        f[32] = corr_at(r, br, i, 63) if i >= 63 else NAN
+        phase = ((t[i] / 86400.0) % 365.2425) / 365.2425
+        f[33] = math.sin(2.0 * math.pi * phase)
+        f[34] = math.cos(2.0 * math.pi * phase)
+        f[35] = f[2] - f[29]
+        f[36] = f[3] - f[30]
+        f[37] = f[4] - blr(126)
         rows.append(f)
     return rows
 
@@ -317,13 +263,14 @@ def row_ok(f):
 
 
 # -------------------------------------------------------------------- labels
-def threshold(vol24, h):
-    """Move that counts as 'up' or 'down' over h hours (log-return units)."""
-    return max(0.002, 0.5 * vol24 * math.sqrt(h))
+def threshold(vol21, h):
+    """Excess move (log-return, stock minus market) that counts as out/under-performing over h days."""
+    return max(0.01, 0.5 * vol21 * math.sqrt(h))
 
 
-def label(c_now, c_future, thr):
-    r = math.log(c_future / c_now)
+def label(c_now, c_future, m_now, m_future, thr):
+    """2 = beats the market by more than thr, 0 = lags it by more than thr, 1 = in line."""
+    r = math.log(c_future / c_now) - math.log(m_future / m_now)
     if r > thr:
         return 2
     if r < -thr:

@@ -39,14 +39,15 @@ class Net(private val context: Context) {
      * GET [url]. On a network failure, returns the cached copy if [allowCache] and one exists,
      * otherwise throws [OfflineException]. Server errors throw [ApiException].
      */
-    suspend fun get(url: String, allowCache: Boolean = true): Fetched = withContext(Dispatchers.IO) {
+    suspend fun get(url: String, allowCache: Boolean = true, headers: Map<String, String> = emptyMap()): Fetched = withContext(Dispatchers.IO) {
         val f = cacheFile(url)
         try {
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15000
                 readTimeout = 20000
                 setRequestProperty("Accept", "application/json, application/xml, text/xml, */*")
-                setRequestProperty("User-Agent", "CryptoPulseAI/1.0 (Android)")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 11) StockPulseAI/1.0")
+                for ((k, v) in headers) setRequestProperty(k, v)
             }
             try {
                 val code = conn.responseCode

@@ -204,3 +204,8 @@ fun errorText(e: Throwable): String = when (e) {
     }
     else -> "حدث خطأ: ${e.message ?: e.javaClass.simpleName}"
 }
+
+// ---- stock wording: classes are relative to the market (SPY) ----
+fun perfName(c: Int) = when (c) { 2 -> "يتفوّق على السوق"; 0 -> "يتأخر عن السوق"; else -> "مثل السوق تقريباً" }
+
+fun horizonName(days: Int) = when (days) { 21 -> "شهر"; 63 -> "3 أشهر"; 126 -> "6 أشهر"; 252 -> "سنة"; else -> "$days يوماً" }

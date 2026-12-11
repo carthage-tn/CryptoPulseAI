@@ -18,34 +18,20 @@ OUT = os.path.join(T.ROOT, "app", "src", "test", "resources", "parity")
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    s = T.load_synthetic(n=900, coins=2, seed=42, ar=0.2)
-    btc, coin = s["BTC"], s["C1"]
+    s = T.load_synthetic(n=700, coins=2, seed=42, ar=0.2)
+    mkt, stock = s[T.MARKET], s["C1"]
     rng = np.random.default_rng(3)
-    drop = set(rng.choice(np.arange(300, 880), 12, replace=False).tolist())   # create gaps
-    coin_raw = [cd for i, cd in enumerate(coin) if i not in drop]
-    btc_raw = [cd for i, cd in enumerate(btc) if i not in (500, 501)]
+    drop_s = set(rng.choice(np.arange(300, 680), 6, replace=False).tolist())    # stock misses some days
+    stock_raw = [cd for i, cd in enumerate(stock) if i not in drop_s]
+    mkt_raw = [cd for i, cd in enumerate(mkt) if i not in (400, 401, 500)]      # market misses days -> NaN rows
     with open(os.path.join(OUT, "candles.csv"), "w") as fh:
-        for name, cds in (("BTC", btc_raw), ("COIN", coin_raw)):
+        for name, cds in (("MKT", mkt_raw), ("STOCK", stock_raw)):
             for cd in cds:
                 fh.write("%s,%d,%s,%s,%s,%s,%s\n" % ((name, cd[0]) + tuple(repr(float(x)) for x in cd[1:])))
-    coin_f = E.fill_gaps(coin_raw)
-    btc_f = E.fill_gaps(btc_raw)
-    btc_map = {cd[0]: cd[4] for cd in btc_f}
-    cols = list(zip(*coin_f))
-    # funding settlements every 8h, starting mid-way (so has_fund flips 0 -> 1), with one 20h hole
-    frng = np.random.default_rng(11)
-    f0 = coin_f[300][0] // 28800 * 28800
-    fund = []
-    for k in range(0, (coin_f[-1][0] - f0) // 28800 + 2):
-        ts = f0 + 28800 * k
-        if 60 <= k <= 62:
-            continue
-        fund.append((int(ts), float(frng.normal(0.0001, 0.0002))))
-    with open(os.path.join(OUT, "funding.csv"), "w") as fh:
-        for ts, r in fund:
-            fh.write("%d,%s\n" % (ts, repr(r)))
+    mkt_map = {cd[0] // 86400: cd[4] for cd in mkt_raw}
+    cols = list(zip(*stock_raw))
     rows = E.build_features(list(cols[0]), list(cols[1]), list(cols[2]), list(cols[3]),
-                            list(cols[4]), list(cols[5]), btc_map, fund)
+                            list(cols[4]), list(cols[5]), mkt_map)
     with open(os.path.join(OUT, "features.csv"), "w") as fh:
         fh.write("%d\n" % len(rows))
         for f in rows:
@@ -62,7 +48,7 @@ def main():
         tm = E.tree_model_from_sklearn(clf)
         blocks.append({"h": h, "model": tm, "class_means": [-1.1, 0.02, 1.05], "q_lo": -1.3, "q_hi": 1.25,
                        "calib_edges": T.CALIB_EDGES, "calib_acc": [0.3, 0.35, 0.4, 0.45, 0.5, 0.55, -1],
-                       "calib_n": [10, 50, 60, 70, 80, 90, 0], "val_acc": 0.41, "val_base": 0.38})
+                       "calib_n": [10, 50, 60, 70, 80, 90, 0], "val_acc": 0.41, "val_base": 0.38, "val_beats": True})
     E.write_model(os.path.join(OUT, "model.txt"), blocks, {"trained": "parity"})
     m = E.read_model(os.path.join(OUT, "model.txt"))
     with open(os.path.join(OUT, "proba.csv"), "w") as fh:
