@@ -48,7 +48,6 @@ import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /** Last bar follows the live price. */
 private fun withLive(bars: List<Candle>, live: Double?): List<Candle> {
@@ -109,9 +108,9 @@ fun PriceChart(
         val rHi = if (cone != null && cone.priceNow > 0.0) cone.highPrice / cone.priceNow else 1.0
         val rLo = if (cone != null && cone.priceNow > 0.0) cone.lowPrice / cone.priceNow else 1.0
         val rEx = if (cone != null && cone.priceNow > 0.0) cone.expectedPrice / cone.priceNow else 1.0
-        // the range widens with the square root of time, so the cone is curved
-        fun hiAt(f: Float) = base * rHi.pow(sqrt(f.toDouble()))
-        fun loAt(f: Float) = base * rLo.pow(sqrt(f.toDouble()))
+        // straight cone: the range widens linearly from the current price to the horizon range
+        fun hiAt(f: Float) = base + (base * rHi - base) * f
+        fun loAt(f: Float) = base + (base * rLo - base) * f
         fun futureTime(f: Float): Long =
             (data.lastOrNull()?.t ?: 0L) + (f * (cone?.days ?: 0) * CAL_PER_TRADING * 86400.0).toLong()
 
