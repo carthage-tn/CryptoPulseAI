@@ -72,6 +72,20 @@ class YahooApi(private val net: Net) {
         val meta = JSONObject(text).getJSONObject("chart").getJSONArray("result").getJSONObject(0).getJSONObject("meta")
         val price = meta.optDouble("regularMarketPrice", Double.NaN)
         if (price.isNaN()) throw ApiException(404, "no price")
+        val pc = meta.optDouble("chartPreviousClose", meta.optDouble("previousClose", price))
+        return Live(price, meta.optLong("regularMarketTime", System.currentTimeMillis() / 1000L), if (pc.isNaN() || pc <= 0.0) price else pc)
+    }
+
+    /** Full daily history (adjusted), today's unfinished bar dropped. */
+    suspend fun daily(symbol: String): List<Candle> = parseBars(chartText(symbol, "max").text)
+
+    /** List summary: price, previous close and 1-year return from the 1-year daily chart. */
+    suspend fun quote(symbol: String): Quote {
+        val text = chartText(symbol, "1y").text
+        val bars = parseBars(text, dropToday = false)
+        val meta = JSONObject(text).getJSONObject("chart").getJSONArray("result").getJSONObject(0).getJSONObject("meta")
+        val price = meta.optDouble("regularMarketPrice", bars.lastOrNull()?.c ?: Double.NaN)
+        if (price.isNaN()) throw ApiException(404, "no price")
         // yesterday's close: the bar before today's, or the last bar if today has none yet
         val tradeDay = meta.optLong("regularMarketTime", 0L) / 86400L
         val prev = when {
