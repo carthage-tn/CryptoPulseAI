@@ -31,7 +31,8 @@ FUNDING = {}      # coin -> ascending [(unix_time, funding_rate)], filled by loa
 # The app's home list + liquid coins, so one model learns general behaviour.
 COINS = ["BTC", "ETH", "SOL", "SWEAT", "PEIPEI", "SAND", "LCAT", "WING",
          "XRP", "DOGE", "ADA", "BNB", "LINK", "AVAX", "DOT", "LTC", "TRX", "NEAR",
-         "PEPE", "SHIB", "ARB", "OP", "SUI", "APT", "FIL", "ATOM", "UNI", "TON"]
+         "PEPE", "SHIB", "ARB", "OP", "SUI", "APT", "FIL", "ATOM", "UNI", "TON",
+         "XLM", "BCH", "ETC", "ICP", "AAVE", "INJ", "ALGO", "HBAR", "RUNE", "GRT", "IMX", "MKR"]
 
 PARAMS = dict(max_iter=150, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=150,
               l2_regularization=1.0, early_stopping=False, random_state=7)

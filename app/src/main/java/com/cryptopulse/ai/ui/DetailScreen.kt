@@ -254,7 +254,8 @@ private fun ForecastCard(f: Forecast, candleT: Long, historyHours: Int) {
     Card {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("بعد ${Fmt.hours(f.hours)}", color = C.Gold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text("الاتجاه الأرجح: ${className(f.predictedClass)}", color = classColor(f.predictedClass), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            if (hasEdge(f)) Text("الاتجاه الأرجح: ${className(f.predictedClass)}", color = classColor(f.predictedClass), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            else Text("لا إشارة موثوقة لهذه المدة", color = C.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(6.dp))
         KeyValue("السعر المتوقع", Fmt.price(f.expectedPrice))
