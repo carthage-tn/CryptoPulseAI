@@ -27,6 +27,7 @@ FEATURES = [
     "btc_r1", "btc_r6", "btc_r24", "btc_rsi", "corr72",
     "hour_sin", "hour_cos",
     "fund_last", "fund_avg3", "fund_chg", "has_fund",
+    "r168", "vol168", "park24", "dow_sin", "dow_cos", "rel24",
 ]
 FUND_MAX_AGE = 10 * 3600     # funding older than this (s) before the candle close counts as missing
 NAN = float("nan")
@@ -277,6 +278,19 @@ def build_features(t, o, h, l, c, v, btc_close_by_t, fund=None):
         else:
             f[35] = f[36] = f[37] = 0.0
             f[38] = 0.0
+
+        f[39] = lr(168)
+        f[40] = std_at(r, i, 168) if i >= 168 else NAN
+        if i >= 23:
+            sp = 0.0
+            for j in range(i - 23, i + 1):
+                x = math.log(h[j] / l[j])
+                sp += x * x
+            f[41] = math.sqrt(sp / 24.0 / (4.0 * math.log(2.0)))
+        dow = ((t[i] // 86400) + 3) % 7
+        f[42] = math.sin(2.0 * math.pi * dow / 7.0)
+        f[43] = math.cos(2.0 * math.pi * dow / 7.0)
+        f[44] = f[4] - f[30]
         rows.append(f)
     return rows
 
@@ -390,7 +404,7 @@ def write_model(path, horizon_blocks, meta):
                                           " ".join(fmt(x) for x in b["calib_edges"]),
                                           " ".join(fmt(x) for x in b["calib_acc"]),
                                           " ".join(str(int(x)) for x in b["calib_n"])))
-        out.append("valacc %s %s" % (fmt(b["val_acc"]), fmt(b["val_base"])))
+        out.append("valacc %s %s %d" % (fmt(b["val_acc"]), fmt(b["val_base"]), 1 if b.get("val_beats", True) else 0))
         out.append("trees %d" % len(m.trees))
         for k, nodes in m.trees:
             out.append("tree %d %d" % (k, len(nodes)))

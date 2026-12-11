@@ -265,7 +265,8 @@ def main():
         blocks.append({"h": h, "model": tm, "class_means": cm, "q_lo": float(qlo), "q_hi": float(qhi),
                        "calib_edges": CALIB_EDGES, "calib_acc": [c["acc"] if c["acc"] is not None else -1 for c in cal],
                        "calib_n": [c["n"] for c in cal],
-                       "val_acc": s["accuracy"] if s else -1, "val_base": s["baseline"] if s else -1})
+                       "val_acc": s["accuracy"] if s else -1, "val_base": s["baseline"] if s else -1,
+                       "val_beats": bool(s["beats_baseline"]) if s else True})
         if s:
             metrics["horizons"].append(s)
             log("h=%d ACC=%.3f BASE=%.3f beats=%s cover80=%.2f" % (h, s["accuracy"], s["baseline"],

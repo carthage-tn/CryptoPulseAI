@@ -55,6 +55,8 @@ class HorizonModel(
     val calibN: IntArray,
     val validationAccuracy: Double,
     val validationBaseline: Double,
+    /** True when the walk-forward test showed a statistically clear edge over the baseline. */
+    val beatsBaseline: Boolean,
 )
 
 class PredictionModel(val trainedAt: String, val horizons: List<HorizonModel>) {
@@ -112,6 +114,7 @@ class PredictionModel(val trainedAt: String, val horizons: List<HorizonModel>) {
                     classMeansZ = cm, rangeLoZ = rg[0], rangeHiZ = rg[1],
                     calibEdges = edges, calibAcc = acc, calibN = cn,
                     validationAccuracy = va[1].toDouble(), validationBaseline = va[2].toDouble(),
+                    beatsBaseline = if (va.size > 3) va[3] == "1" else va[1].toDouble() > va[2].toDouble(),
                 )
             }
             return PredictionModel(trained, out)
@@ -136,6 +139,7 @@ data class Forecast(
     val historicalCount: Int,
     val validationAccuracy: Double,
     val validationBaseline: Double,
+    val beatsBaseline: Boolean = true,
 ) {
     val expectedChangePct: Double get() = (expectedPrice / priceNow - 1.0) * 100.0
     val topProbability: Double get() = maxOf(pDown, pSide, pUp)
@@ -179,6 +183,7 @@ object Predictor {
                 thresholdLog = Features.threshold(vol24, hm.hours),
                 historicalAccuracy = hm.calibAcc[b], historicalCount = hm.calibN[b],
                 validationAccuracy = hm.validationAccuracy, validationBaseline = hm.validationBaseline,
+                beatsBaseline = hm.beatsBaseline,
             )
         }
     }

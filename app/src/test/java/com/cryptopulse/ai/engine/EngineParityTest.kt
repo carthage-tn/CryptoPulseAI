@@ -8,7 +8,7 @@ import kotlin.math.max
 
 /**
  * Proves the phone computes exactly what ml/engine.py computes:
- * same gap filling, same 39 features, same tree probabilities.
+ * same gap filling, same 45 features, same tree probabilities.
  * Data files come from ml/make_parity.py.
  */
 class EngineParityTest {

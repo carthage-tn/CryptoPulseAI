@@ -258,9 +258,15 @@ private fun ForecastCard(f: Forecast, candleT: Long, historyHours: Int) {
             else Text("لا إشارة موثوقة لهذه المدة", color = C.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(6.dp))
-        KeyValue("السعر المتوقع", Fmt.price(f.expectedPrice))
-        KeyValue("نسبة التغير المتوقعة", Fmt.pct(f.expectedChangePct), changeColor(f.expectedChangePct))
-        KeyValue("المدى المحتمل (80%)", "${Fmt.price(f.lowPrice)} – ${Fmt.price(f.highPrice)}")
+        if (hasEdge(f)) {
+            KeyValue("السعر المتوقع", Fmt.price(f.expectedPrice))
+            KeyValue("نسبة التغير المتوقعة", Fmt.pct(f.expectedChangePct), changeColor(f.expectedChangePct))
+            KeyValue("المدى المحتمل (80%)", "${Fmt.price(f.lowPrice)} – ${Fmt.price(f.highPrice)}")
+        } else {
+            // No proven direction edge: the range is the honest part of the forecast, so it leads.
+            KeyValue("المدى المحتمل (80%)", "${Fmt.price(f.lowPrice)} – ${Fmt.price(f.highPrice)}", C.Gold)
+            KeyValue("متوسط تقريبي (ليس اتجاهاً)", Fmt.price(f.expectedPrice))
+        }
         Spacer(Modifier.height(6.dp))
         ProbBar(f.pDown, f.pSide, f.pUp)
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -273,7 +279,7 @@ private fun ForecastCard(f: Forecast, candleT: Long, historyHours: Int) {
         val conf = confidenceText(f)
         KeyValue("درجة الثقة (دقة توقعات مشابهة سابقاً)", if (conf == "غير كافية") "بيانات غير كافية" else "$conf من ${f.historicalCount}")
         if (f.validationAccuracy >= 0) {
-            val beats = f.validationAccuracy > f.validationBaseline
+            val beats = f.beatsBaseline
             KeyValue("دقة النموذج لهذه المدة (اختبار)", "${pct0(f.validationAccuracy)} مقابل ${pct0(f.validationBaseline)} للتخمين",
                 if (beats) C.Up else C.Down)
             if (!beats) Text("تنبيه: في الاختبار التاريخي لم يتفوّق النموذج على التخمين البسيط لهذه المدة.",
@@ -446,7 +452,7 @@ private fun LazyListScope.analysisTab(s: DetailState) {
                 }
                 val hh = s.forecast?.historyHours ?: 0
                 if (hh in 1..799) w += "تاريخ العملة قصير ($hh ساعة)، فالمؤشرات الطويلة أقل دقة."
-                s.forecast?.forecasts?.filter { it.validationAccuracy >= 0 && it.validationAccuracy <= it.validationBaseline }?.let { bad ->
+                s.forecast?.forecasts?.filter { it.validationAccuracy >= 0 && !it.beatsBaseline }?.let { bad ->
                     if (bad.isNotEmpty()) w += "النموذج لم يتفوّق على التخمين في الاختبار لمدد: " + bad.joinToString("، ") { shortH(it.hours) } + "."
                 }
                 w += "التوقعات احتمالات وليست نصيحة مالية."

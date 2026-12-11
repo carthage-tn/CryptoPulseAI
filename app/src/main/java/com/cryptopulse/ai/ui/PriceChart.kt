@@ -436,7 +436,7 @@ private fun DrawScope.drawChart(
  * True only when the walk-forward test showed this horizon beating the plain "always guess the most
  * common class" baseline. Unknown (< 0) counts as no proven edge only if the test ran and failed.
  */
-fun hasEdge(f: Forecast): Boolean = f.validationAccuracy < 0 || f.validationAccuracy > f.validationBaseline
+fun hasEdge(f: Forecast): Boolean = f.validationAccuracy < 0 || f.beatsBaseline
 
 fun confidenceText(f: Forecast): String =
     if (f.historicalAccuracy < 0 || f.historicalCount < 30) "غير كافية" else "${(f.historicalAccuracy * 100).roundToInt()}%"

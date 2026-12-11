@@ -32,6 +32,7 @@ object Features {
         "btc_r1", "btc_r6", "btc_r24", "btc_rsi", "corr72",
         "hour_sin", "hour_cos",
         "fund_last", "fund_avg3", "fund_chg", "has_fund",
+        "r168", "vol168", "park24", "dow_sin", "dow_cos", "rel24",
     )
 
     /** Funding older than this (seconds) before the candle close counts as missing. Mirrors FUND_MAX_AGE. */
@@ -162,6 +163,21 @@ object Features {
             } else {
                 f[35] = 0.0; f[36] = 0.0; f[37] = 0.0; f[38] = 0.0
             }
+
+            f[39] = lr(168)
+            f[40] = if (i >= 168) Indicators.stdAt(r, i, 168) else Double.NaN
+            if (i >= 23) {
+                var sp = 0.0
+                for (j in i - 23..i) {
+                    val x = ln(h[j] / l[j])
+                    sp += x * x
+                }
+                f[41] = sqrt(sp / 24.0 / (4.0 * ln(2.0)))
+            }
+            val dow = Math.floorMod(Math.floorDiv(t[i], 86400L) + 3L, 7L).toDouble()
+            f[42] = sin(2.0 * PI * dow / 7.0)
+            f[43] = cos(2.0 * PI * dow / 7.0)
+            f[44] = f[4] - f[30]
         }
         return rows
     }
