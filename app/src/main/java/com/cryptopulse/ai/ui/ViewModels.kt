@@ -395,7 +395,7 @@ class DetailViewModel(app: Application, private val base: String) : AndroidViewM
         val step = com.cryptopulse.ai.engine.ForecastCurve.stepMinutes(it.interval)
         val max = it.selectedHours * 60
         val next = if (it.cursorMin == 0) (if (dir > 0) step else max) else it.cursorMin + dir * step
-        it.copy(cursorMin = if (next < step) 0 else minOf(next, max).let { v -> if (v >= max) max else v })
+        it.copy(cursorMin = if (next < step) 0 else minOf(next, max))
     }
 
     fun setTab(t: Int) {

@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cryptopulse.ai.data.ChartCandle
+import com.cryptopulse.ai.engine.Analysis
 import com.cryptopulse.ai.engine.CurveKind
 import com.cryptopulse.ai.engine.ForecastCurve
 import com.cryptopulse.ai.engine.Forecast
@@ -44,6 +45,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 private sealed interface Sel
 private data class PastSel(val i: Int) : Sel
@@ -226,18 +228,20 @@ private fun DrawScope.drawChart(
             for (j in samples.indices.reversed()) band.lineTo(futureX(samples[j].minutes, rangeMin, pastW, plotW), y(samples[j].low))
             band.close()
             drawPath(band, C.Forecast.copy(alpha = 0.10f))
-            // expected-price line: only where the model speaks (≤ 7 days)
-            val fp = Path()
-            var started = false
-            var lastX = pastW
-            for (p in samples) {
-                val pr = p.price ?: break
-                val xx = futureX(p.minutes, rangeMin, pastW, plotW)
-                if (!started) { fp.moveTo(xx, y(pr)); started = true } else fp.lineTo(xx, y(pr))
-                lastX = xx
+            // decorative line through the real model points (≤ 7 days), same look as before
+            val pts = ArrayList<Pair<Double, Double>>()
+            pts += pastW.toDouble() to anchor
+            fc.forEach { f -> if (f.hours * 60 <= rangeMin) pts += futureX(f.hours * 60.0, rangeMin, pastW, plotW).toDouble() to f.expectedPrice }
+            val lastPt = samples.lastOrNull { it.price != null }
+            if (lastPt != null && lastPt.minutes < modelEnd && futureX(lastPt.minutes, rangeMin, pastW, plotW).toDouble() > pts.last().first + 1.0) {
+                pts += futureX(lastPt.minutes, rangeMin, pastW, plotW).toDouble() to lastPt.price!!
             }
-            if (started) {
-                val ff = Path().apply { addPath(fp); lineTo(lastX, priceBot); lineTo(pastW, priceBot); close() }
+            if (pts.size >= 2) {
+                val sigma = abs(fc[0].highPrice - fc[0].lowPrice) / 2.56 / sqrt(14.0) * 0.8
+                val deco = Analysis.decorativePath(pts, sigma, 14, (anchor * 1000).toLong())
+                val fp = Path()
+                deco.forEachIndexed { i, (px, pv) -> if (i == 0) fp.moveTo(px.toFloat(), y(pv)) else fp.lineTo(px.toFloat(), y(pv)) }
+                val ff = Path().apply { addPath(fp); lineTo(deco.last().first.toFloat(), priceBot); lineTo(pastW, priceBot); close() }
                 drawPath(ff, Brush.verticalGradient(listOf(fColor.copy(alpha = 0.22f), Color.Transparent), priceTop, priceBot))
                 drawPath(fp, fColor, style = Stroke(width = 1.3.dp.toPx(), join = StrokeJoin.Round))
             }

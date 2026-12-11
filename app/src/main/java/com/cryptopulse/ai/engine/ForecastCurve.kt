@@ -21,7 +21,6 @@ enum class CurveKind {
 data class CurvePoint(
     val minutes: Double,
     val kind: CurveKind,
-    /** Expected price; null for [CurveKind.RANGE_ONLY]. */
     val price: Double?,
     val changePct: Double?,
     val low: Double,
@@ -32,18 +31,12 @@ data class CurvePoint(
 )
 
 /**
- * Turns the model's 7 real forecasts into a curve that can be read at any minute.
- *
- * Between two horizons the log-return, the 80% band and the class probabilities are interpolated
- * in sqrt(time) (the way uncertainty grows); before the first horizon the start is "no move, all
- * sideways". Beyond the last horizon the model says nothing, so only a zero-drift volatility range
- * is returned. Interpolated points are NOT independent model predictions and the UI says so.
+ * Turns the model's 7 real forecasts into a curve readable at any minute. Model values are returned
+ * untouched at the model's own horizons; between them values are interpolated (sqrt-time); beyond
+ * 168 h only a zero-drift volatility range is returned.
  */
 object ForecastCurve {
     const val MODEL_MAX_HOURS = 168
-
-    /** Extra "range only" spans offered in the UI, in hours: 2 weeks, 1 month, 3 months, 6 months. */
-    val RANGE_ONLY_HOURS = intArrayOf(336, 720, 2160, 4320)
 
     private class Node(
         val h: Double, val exp: Double, val lo: Double, val hi: Double,
@@ -97,7 +90,7 @@ object ForecastCurve {
         else -> 60
     }
 
-    /** Snaps minutes to the step grid and keeps it inside [step, maxMinutes] (or maxMinutes if the step is larger). */
+    /** Snaps minutes to the step grid, inside [step, maxMinutes]. */
     fun snap(minutes: Double, step: Int, maxMinutes: Int): Int {
         if (maxMinutes <= 0) return 0
         val s = step.coerceAtLeast(1)

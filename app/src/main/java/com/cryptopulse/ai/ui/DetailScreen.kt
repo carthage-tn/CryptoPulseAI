@@ -181,7 +181,7 @@ private fun LazyListScope.chartTab(s: DetailState, vm: DetailViewModel) {
             }
         }
         item {
-            Text("هذه الرقاقات تحدد مدى الرسم الأمامي (حتى أين يمتد). حركة المؤشر تتبع فاصل الرسم أعلاه.  * بعد 7 أيام: نطاق إحصائي فقط، النموذج لا يتوقع هنا.",
+            Text("هذه الرقاقات تحدد مدى الرسم الأمامي. حركة المؤشر تتبع فاصل الرسم أعلاه.  * بعد 7 أيام: نطاق إحصائي فقط، النموذج لا يتوقع هنا.",
                 color = C.Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         }
         val f = fcs.firstOrNull { it.hours == s.selectedHours }
@@ -215,7 +215,7 @@ private fun shortH(h: Int) = when {
     else -> "${h / 720} أشهر"
 }
 
-/** ◀ ▶ buttons: one chart-interval step each, with the current step and cursor time. */
+/** ◀ ▶ buttons: one chart-interval step each. */
 @Composable
 private fun StepBar(s: DetailState, vm: DetailViewModel) {
     val step = ForecastCurve.stepMinutes(s.interval)
@@ -240,7 +240,7 @@ private fun RangeOnlyCard(fcs: List<Forecast>, hours: Int) {
         KeyValue("النطاق المحتمل (80%)", "${Fmt.price(p.low)} – ${Fmt.price(p.high)}")
         KeyValue("الاتجاه / السعر المتوقع", "لا يوجد")
         Spacer(Modifier.height(6.dp))
-        Text("النموذج مدرَّب على توقع حتى 7 أيام فقط. هذا النطاق إحصائي محض من تقلب السوق الحالي (متمركز حول السعر الحالي بلا ميل للصعود أو الهبوط)، وليس توقعاً للسعر.",
+        Text("النموذج يتوقع حتى 7 أيام فقط. هذا نطاق إحصائي من التقلب الحالي حول السعر الحالي، وليس توقعاً للسعر.",
             color = C.WarnText, fontSize = 12.sp)
     }
 }

@@ -1,9 +1,3 @@
-# Crypto Pulse AI — the only workflow file.
-# Put it in the repository at:  .github/workflows/crypto-pulse.yml
-#
-# 1) Upload CryptoPulseAI.zip to the repository  -> unpack -> train (first time) -> build APK
-# 2) Actions > Crypto Pulse AI > Run workflow      -> build (tick "train" to retrain)
-# 3) Every Sunday                                  -> retrain on fresh Gate.io data + build
 name: Crypto Pulse AI
 
 on:
@@ -62,7 +56,7 @@ jobs:
 
   train:
     needs: unpack
-    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event.inputs.train == 'true' || needs.unpack.outputs.has_model == 'false'
+    if: github.event_name == 'schedule' || github.event.inputs.train == 'true' || needs.unpack.outputs.has_model == 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -143,8 +137,8 @@ jobs:
           name: Crypto Pulse AI 1.0.${{ github.run_number }}
           make_latest: "true"
           body: |
-            حمّل ملف CryptoPulseAI.apk وثبّته على هاتفك.
-            تقرير الدقة: ml/REPORT.md
+            Download CryptoPulseAI.apk and install it on your phone.
+            Accuracy report: ml/REPORT.md
           files: |
             CryptoPulseAI.apk
             model.zip
