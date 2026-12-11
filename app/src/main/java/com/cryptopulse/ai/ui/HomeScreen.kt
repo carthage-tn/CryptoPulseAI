@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,9 +101,13 @@ fun HomeScreen(onOpen: (String) -> Unit) {
             val hit = s.hits.firstOrNull { it.symbol == sym }
             Column(Modifier.fillMaxWidth().clickable { onOpen(sym) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(sym, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = C.Text)
-                        Text(q?.name ?: hit?.name ?: if (sym in s.failed) "تعذّر التحميل" else "…", color = C.Muted, fontSize = 12.sp, maxLines = 1)
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                        StockLogo(sym, 40.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(sym, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = C.Text)
+                            Text(q?.name ?: hit?.name ?: if (sym in s.failed) "تعذّر التحميل" else "…", color = C.Muted, fontSize = 12.sp, maxLines = 1)
+                        }
                     }
                     if (q != null) {
                         Column(horizontalAlignment = Alignment.End) {

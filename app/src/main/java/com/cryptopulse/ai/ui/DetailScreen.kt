@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -59,10 +60,16 @@ fun DetailScreen(symbol: String, onBack: () -> Unit) {
                 modifier = Modifier.clickable { vm.toggleFavorite() }.padding(6.dp))
         }
         Column(Modifier.padding(horizontal = 16.dp)) {
-            Text(symbol, fontWeight = FontWeight.Bold, fontSize = 24.sp, color = C.Text)
             val q = s.quote
             val price = s.live?.price ?: q?.price
-            if (q != null) Text(q.name + if (q.exchange.isNotBlank()) " · ${q.exchange}" else "", color = C.Muted, fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                StockLogo(symbol, 46.dp)
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(symbol, fontWeight = FontWeight.Bold, fontSize = 24.sp, color = C.Text)
+                    if (q != null) Text(q.name + if (q.exchange.isNotBlank()) " · ${q.exchange}" else "", color = C.Muted, fontSize = 12.sp)
+                }
+            }
             if (price != null) {
                 val prev = s.live?.prevClose ?: q?.prevClose ?: price
                 val dayPct = if (prev > 0) (price / prev - 1.0) * 100.0 else 0.0
