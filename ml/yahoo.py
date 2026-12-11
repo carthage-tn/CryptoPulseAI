@@ -81,14 +81,23 @@ def _stooq(symbol):
     return out
 
 
+def _check_daily(symbol, bars):
+    """Rejects coarse (weekly/monthly) data that Yahoo sometimes returns for long ranges."""
+    if len(bars) >= 10:
+        gaps = sorted(bars[i + 1][0] - bars[i][0] for i in range(len(bars) - 1))
+        if gaps[len(gaps) // 2] > 4 * 86400:
+            raise DataError("%s: data is not daily (median gap %.1f days)" % (symbol, gaps[len(gaps) // 2] / 86400.0))
+
+
 def daily(symbol):
     """All available daily bars for `symbol`, oldest first. The last bar is dropped if it is today's
     (possibly unfinished) bar."""
-    q = "/v8/finance/chart/%s?range=max&interval=1d&includeAdjustedClose=true" % symbol
+    q = "/v8/finance/chart/%s?period1=315532800&period2=%d&interval=1d&includeAdjustedClose=true" % (symbol, int(time.time()) + 86400)
     err = None
     for host in HOSTS:
         try:
             bars = parse_chart(_get(host + q))
+            _check_daily(symbol, bars)
             break
         except (DataError, ValueError) as e:
             err = e

@@ -61,7 +61,9 @@ def load_real(cache_dir):
             log("skip", sym, e)
             continue
         if len(bars) < 1500:
-            log("skip", sym, "only", len(bars), "bars")
+            log("skip", sym, "only", len(bars), "bars",
+                dt.datetime.fromtimestamp(bars[0][0], dt.timezone.utc).date() if bars else "-", "->",
+                dt.datetime.fromtimestamp(bars[-1][0], dt.timezone.utc).date() if bars else "-")
             continue
         series[sym] = bars
         log(sym, len(bars), "bars",

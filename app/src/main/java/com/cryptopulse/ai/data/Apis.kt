@@ -29,7 +29,7 @@ class YahooApi(private val net: Net) {
         var last: Exception? = null
         for (h in hosts) {
             try {
-                return net.get("$h/v8/finance/chart/$sym?range=$range&interval=1d&includeAdjustedClose=true")
+                return net.get("$h/v8/finance/chart/$sym?" + (if (range == "max") "period1=315532800&period2=${System.currentTimeMillis() / 1000 + 86400}" else "range=$range") + "&interval=1d&includeAdjustedClose=true")
             } catch (e: ApiException) {
                 last = e
                 if (e.code == 404) break
