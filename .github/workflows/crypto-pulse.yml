@@ -15,6 +15,9 @@ on:
 permissions:
   contents: write
 
+env:
+  MODEL_TAG: v1.0.3
+
 concurrency:
   group: crypto-pulse
   cancel-in-progress: false
@@ -48,7 +51,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release download --repo "${{ github.repository }}" --pattern model.zip -D /tmp/m 2>/dev/null; then
+          if gh release download "$MODEL_TAG" --repo "${{ github.repository }}" --pattern model.zip -D /tmp/m 2>/dev/null; then
             echo "has_model=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_model=false" >> "$GITHUB_OUTPUT"
@@ -107,7 +110,7 @@ jobs:
         if: needs.train.result != 'success'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download --repo "${{ github.repository }}" --pattern model.zip -D /tmp/m || echo "No model yet."
+        run: gh release download "$MODEL_TAG" --repo "${{ github.repository }}" --pattern model.zip -D /tmp/m || echo "No model yet."
       - name: Put model in the app
         run: |
           mkdir -p app/src/main/assets
