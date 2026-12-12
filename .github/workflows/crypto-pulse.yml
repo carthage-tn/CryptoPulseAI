@@ -13,6 +13,10 @@ on:
         description: "ALSO retrain the US model (leave off to keep the current US model unchanged)"
         type: boolean
         default: false
+      features:
+        description: "TEST ONLY: do VIX, interest rates and company fundamentals improve the forecast? (does not change any model)"
+        type: boolean
+        default: false
   schedule:
     - cron: "17 2 * * 0"
 
@@ -178,3 +182,31 @@ jobs:
           files: |
             CryptoPulseAI.apk
             model.zip
+
+  features:
+    needs: unpack
+    if: github.event.inputs.features == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install numpy scikit-learn==1.9.1
+      - name: Compare feature sets (VIX, rates, fundamentals)
+        run: python ml/compare_features.py
+      - name: Show report
+        if: always()
+        run: '[ -f ml/COMPARE_FEATURES.md ] && cat ml/COMPARE_FEATURES.md >> "$GITHUB_STEP_SUMMARY" || true'
+      - name: Save report
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ml/COMPARE_FEATURES.md 2>/dev/null || true
+          git commit -q -m "Feature comparison report $(date -u +%F)" || true
+          git pull -q --rebase && git push || true
