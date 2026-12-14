@@ -39,6 +39,8 @@ data class HomeState(
     val favorites: List<String> = emptyList(),
     /** 1-year return of each market index, keyed by index symbol. */
     val marketRets: Map<String, Double> = emptyMap(),
+    /** true = the stock's market is open now, false = closed (unknown until the first live check). */
+    val open: Map<String, Boolean> = emptyMap(),
     val loading: Boolean = true,
     val query: String = "",
     val hits: List<SearchHit> = emptyList(),
@@ -101,14 +103,17 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     private var liveJob: Job? = null
 
-    /** Refreshes the prices of the visible list every ~5 s while the screen is shown. */
+    /** Refreshes the prices of open markets every second while the screen is shown; closed ones are re-checked every 30 s. */
     fun startLive() {
         if (liveJob?.isActive == true) return
         liveJob = viewModelScope.launch {
+            var tick = 0
             while (isActive) {
-                delay(5000)
+                delay(1000)
+                tick++
                 val s = _state.value
                 val syms = (symbolsOf(s.tab, s.favorites) + s.hits.map { it.symbol }).distinct().filter { it in s.quotes }.take(16)
+                    .filter { s.open[it] != false || tick % 30 == 0 }
                 coroutineScope {
                     syms.map { sym ->
                         async {
@@ -117,8 +122,10 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                                     _state.update { st ->
                                         val q = st.quotes[sym]
                                         if (q == null) st
-                                        else st.copy(quotes = st.quotes + (sym to q.copy(
-                                            price = l.price, prevClose = if (l.prevClose > 0.0) l.prevClose else q.prevClose)))
+                                        else st.copy(
+                                            quotes = st.quotes + (sym to q.copy(
+                                                price = l.price, prevClose = if (l.prevClose > 0.0) l.prevClose else q.prevClose)),
+                                            open = if (l.open != null) st.open + (sym to l.open) else st.open)
                                     }
                                 }
                             }

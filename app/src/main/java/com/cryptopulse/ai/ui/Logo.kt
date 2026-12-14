@@ -1,6 +1,21 @@
 package com.cryptopulse.ai.ui
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.scale
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +67,28 @@ fun StockLogo(symbol: String, size: Dp, modifier: Modifier = Modifier) {
                 loading = { fallback() },
                 error = { fallback() },
             )
+        }
+    }
+}
+
+/** "● مفتوح" (green, pulsing dot) or "● مغلق" (red). Nothing while the state is unknown. */
+@Composable
+fun MarketBadge(open: Boolean?, modifier: Modifier = Modifier) {
+    if (open == null) return
+    val color = if (open) Color(0xFF16A34A) else Color(0xFFE5384F)
+    val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
+        initialValue = 0.35f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha",
+    )
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(8.dp).offset(y = 1.dp)
+                    .then(if (open) Modifier.alpha(pulse).scale(0.8f + 0.2f * pulse) else Modifier)
+                    .clip(CircleShape).background(color),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(if (open) "مفتوح" else "مغلق", color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium)
         }
     }
 }

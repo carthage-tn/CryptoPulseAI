@@ -73,7 +73,11 @@ class YahooApi(private val net: Net) {
         val price = meta.optDouble("regularMarketPrice", Double.NaN)
         if (price.isNaN()) throw ApiException(404, "no price")
         val pc = meta.optDouble("chartPreviousClose", meta.optDouble("previousClose", price))
-        return Live(price, meta.optLong("regularMarketTime", System.currentTimeMillis() / 1000L), if (pc.isNaN() || pc <= 0.0) price else pc)
+        // open = now is inside the exchange's regular session (from Yahoo's own trading hours; holidays are not known)
+        val now = System.currentTimeMillis() / 1000L
+        val reg = meta.optJSONObject("currentTradingPeriod")?.optJSONObject("regular")
+        val open = if (reg == null || reg.optLong("end", 0L) <= 0L) null else now >= reg.optLong("start", 0L) && now < reg.optLong("end", 0L)
+        return Live(price, meta.optLong("regularMarketTime", now), if (pc.isNaN() || pc <= 0.0) price else pc, open)
     }
 
     /** Full daily history (adjusted), today's unfinished bar dropped. */

@@ -78,6 +78,7 @@ fun DetailScreen(symbol: String, onBack: () -> Unit) {
                     Text(" $cur", color = C.Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
                     Text("  " + Fmt.pct(dayPct), color = changeColor(dayPct), fontSize = 14.sp, modifier = Modifier.padding(bottom = 4.dp))
                 }
+                MarketBadge(s.live?.open, Modifier.padding(top = 4.dp))
                 val lv = s.live
                 if (lv != null) {
                     val age = System.currentTimeMillis() / 1000 - lv.time

@@ -35,7 +35,7 @@ enum class ChartRange(val label: String, val windowSec: Long, val default: Inter
 }
 
 /** Latest price, polled every 2 seconds. [time] = unix seconds of the last trade Yahoo reports. */
-data class Live(val price: Double, val time: Long, val prevClose: Double)
+data class Live(val price: Double, val time: Long, val prevClose: Double, val open: Boolean? = null)
 
 object ChartData {
     fun clip(bars: List<Candle>, r: ChartRange): List<Candle> {
