@@ -84,8 +84,8 @@ private fun plural(n: Long, one: String, two: String, few: String, many: String)
     else -> "$n $many"
 }
 
-/** "يفتح اليوم 09:00 · بعد 3 ساعات" in the device's time zone. */
-private fun openText(nextOpen: Long, now: Long): String {
+/** "يفتح اليوم 09:00" in the device's time zone. */
+private fun openWhen(nextOpen: Long, now: Long): String {
     val tz = java.util.TimeZone.getDefault()
     val cal = java.util.Calendar.getInstance(tz).apply { timeInMillis = nextOpen * 1000 }
     val today = java.util.Calendar.getInstance(tz).apply { timeInMillis = now * 1000 }
@@ -98,19 +98,23 @@ private fun openText(nextOpen: Long, now: Long): String {
         else -> names[cal.get(java.util.Calendar.DAY_OF_WEEK) - 1]
     }
     val clock = String.format(java.util.Locale.US, "%02d:%02d", cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
+    return "يفتح $day $clock"
+}
+
+/** "بعد 3 ساعات" */
+private fun openLeft(nextOpen: Long, now: Long): String {
     val secs = (nextOpen - now).coerceAtLeast(0L)
     val mins = (secs + 59L) / 60L
-    val left = when {
+    return when {
         mins < 60L -> "بعد " + plural(mins.coerceAtLeast(1L), "دقيقة", "دقيقتين", "دقائق", "دقيقة")
         mins < 48L * 60L -> "بعد " + plural((mins + 30L) / 60L, "ساعة", "ساعتين", "ساعات", "ساعة")
         else -> "بعد " + plural(mins / (24L * 60L), "يوم", "يومين", "أيام", "يوماً")
     }
-    return "يفتح $day $clock · $left"
 }
 
 /** "● مفتوح" (green, pulsing dot) or "● مغلق" (red) with the next opening time. Nothing while the state is unknown. */
 @Composable
-fun MarketBadge(open: Boolean?, nextOpen: Long? = null, modifier: Modifier = Modifier) {
+fun MarketBadge(open: Boolean?, nextOpen: Long? = null, modifier: Modifier = Modifier, compact: Boolean = false) {
     if (open == null) return
     val color = if (open) Color(0xFF16A34A) else Color(0xFFE5384F)
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
@@ -136,7 +140,12 @@ fun MarketBadge(open: Boolean?, nextOpen: Long? = null, modifier: Modifier = Mod
                 Text(if (open) "مفتوح" else "مغلق", color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium)
             }
             if (!open && nextOpen != null) {
-                Text(openText(nextOpen, now), color = C.Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
+                if (compact) {
+                    Text(openWhen(nextOpen, now), color = C.Muted, fontSize = 10.sp, lineHeight = 12.sp, modifier = Modifier.padding(top = 1.dp))
+                    Text(openLeft(nextOpen, now), color = C.Muted, fontSize = 10.sp, lineHeight = 12.sp)
+                } else {
+                    Text(openWhen(nextOpen, now) + "  ·  " + openLeft(nextOpen, now), color = C.Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
+                }
             }
         }
     }

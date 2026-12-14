@@ -100,9 +100,12 @@ fun HomeScreen(onOpen: (String) -> Unit) {
         items(symbols, key = { it }) { sym ->
             val q = s.quotes[sym]
             val hit = s.hits.firstOrNull { it.symbol == sym }
-            Column(Modifier.fillMaxWidth().clickable { onOpen(sym) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().clickable { onOpen(sym) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         StockLogo(sym, 40.dp)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
@@ -110,22 +113,22 @@ fun HomeScreen(onOpen: (String) -> Unit) {
                             Text(q?.name ?: hit?.name ?: if (sym in s.failed) "تعذّر التحميل" else "…", color = C.Muted, fontSize = 12.sp, maxLines = 1)
                         }
                     }
-                    if (q != null) {
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(Fmt.price(q.price) + " " + q.currency, color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                            Text(Fmt.pct(q.dayPct), color = changeColor(q.dayPct), fontSize = 12.sp)
-                            MarketBadge(s.open[sym], s.nextOpen[sym], Modifier.padding(top = 8.dp))
-                        }
+                    val r = q?.ret1y
+                    val m = Regions.benchmark(sym)?.let { s.marketRets[it] }
+                    if (r != null && m != null) {
+                        val d = r - m
+                        Text(
+                            "خلال سنة: ${Fmt.pct(r)}  ·  ${if (d >= 0) "أفضل" else "أضعف"} من السوق بـ ${Fmt.pct(kotlin.math.abs(d), sign = false, digits = 1)}",
+                            color = changeColor(d), fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp),
+                        )
                     }
                 }
-                val r = q?.ret1y
-                val m = Regions.benchmark(sym)?.let { s.marketRets[it] }
-                if (r != null && m != null) {
-                    val d = r - m
-                    Text(
-                        "خلال سنة: ${Fmt.pct(r)}  ·  ${if (d >= 0) "أفضل" else "أضعف"} من السوق بـ ${Fmt.pct(kotlin.math.abs(d), sign = false, digits = 1)}",
-                        color = changeColor(d), fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp),
-                    )
+                if (q != null) {
+                    Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp)) {
+                        Text(Fmt.price(q.price) + " " + q.currency, color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(Fmt.pct(q.dayPct), color = changeColor(q.dayPct), fontSize = 12.sp)
+                        MarketBadge(s.open[sym], s.nextOpen[sym], Modifier.padding(top = if (s.open[sym] == false) 24.dp else 18.dp), compact = true)
+                    }
                 }
             }
             HorizontalDivider(color = C.Border)
