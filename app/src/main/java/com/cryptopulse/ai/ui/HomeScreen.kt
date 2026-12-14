@@ -1,5 +1,7 @@
 package com.cryptopulse.ai.ui
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -124,10 +126,17 @@ fun HomeScreen(onOpen: (String) -> Unit) {
                     }
                 }
                 if (q != null) {
-                    Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp)) {
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        modifier = Modifier.padding(start = 8.dp).layout { m, c ->
+                            // لا يزيد ارتفاع البطاقة: العمود يُوسَّط ويمتد فوق/تحت دون أن يكبّر الصف
+                            val p = m.measure(c.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                            layout(p.width, 0) { p.place(0, -p.height / 2) }
+                        },
+                    ) {
                         Text(Fmt.price(q.price) + " " + q.currency, color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                         Text(Fmt.pct(q.dayPct), color = changeColor(q.dayPct), fontSize = 12.sp)
-                        MarketBadge(s.open[sym], s.nextOpen[sym], Modifier.padding(top = if (s.open[sym] == false) 24.dp else 18.dp), compact = true)
+                        MarketBadge(s.open[sym], s.nextOpen[sym], Modifier.padding(top = if (s.open[sym] == false) 6.dp else 8.dp), compact = true)
                     }
                 }
             }
