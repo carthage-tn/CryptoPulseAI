@@ -7,6 +7,12 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.offset
@@ -71,24 +77,67 @@ fun StockLogo(symbol: String, size: Dp, modifier: Modifier = Modifier) {
     }
 }
 
-/** "● مفتوح" (green, pulsing dot) or "● مغلق" (red). Nothing while the state is unknown. */
+private fun plural(n: Long, one: String, two: String, few: String, many: String): String = when {
+    n == 1L -> one
+    n == 2L -> two
+    n in 3L..10L -> "$n $few"
+    else -> "$n $many"
+}
+
+/** "يفتح اليوم 09:00 · بعد 3 ساعات" in the device's time zone. */
+private fun openText(nextOpen: Long, now: Long): String {
+    val tz = java.util.TimeZone.getDefault()
+    val cal = java.util.Calendar.getInstance(tz).apply { timeInMillis = nextOpen * 1000 }
+    val today = java.util.Calendar.getInstance(tz).apply { timeInMillis = now * 1000 }
+    val dayDiff = ((cal.get(java.util.Calendar.YEAR) - today.get(java.util.Calendar.YEAR)) * 366 +
+        (cal.get(java.util.Calendar.DAY_OF_YEAR) - today.get(java.util.Calendar.DAY_OF_YEAR)))
+    val names = listOf("الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت")
+    val day = when {
+        dayDiff <= 0 -> "اليوم"
+        dayDiff == 1 -> "غداً"
+        else -> names[cal.get(java.util.Calendar.DAY_OF_WEEK) - 1]
+    }
+    val clock = String.format(java.util.Locale.US, "%02d:%02d", cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
+    val secs = (nextOpen - now).coerceAtLeast(0L)
+    val mins = (secs + 59L) / 60L
+    val left = when {
+        mins < 60L -> "بعد " + plural(mins.coerceAtLeast(1L), "دقيقة", "دقيقتين", "دقائق", "دقيقة")
+        mins < 48L * 60L -> "بعد " + plural((mins + 30L) / 60L, "ساعة", "ساعتين", "ساعات", "ساعة")
+        else -> "بعد " + plural(mins / (24L * 60L), "يوم", "يومين", "أيام", "يوماً")
+    }
+    return "يفتح $day $clock · $left"
+}
+
+/** "● مفتوح" (green, pulsing dot) or "● مغلق" (red) with the next opening time. Nothing while the state is unknown. */
 @Composable
-fun MarketBadge(open: Boolean?, modifier: Modifier = Modifier) {
+fun MarketBadge(open: Boolean?, nextOpen: Long? = null, modifier: Modifier = Modifier) {
     if (open == null) return
     val color = if (open) Color(0xFF16A34A) else Color(0xFFE5384F)
     val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
         initialValue = 0.35f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "alpha",
     )
+    var now by remember { mutableLongStateOf(System.currentTimeMillis() / 1000L) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(20000)
+            now = System.currentTimeMillis() / 1000L
+        }
+    }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(8.dp).offset(y = 1.dp)
-                    .then(if (open) Modifier.alpha(pulse).scale(0.8f + 0.2f * pulse) else Modifier)
-                    .clip(CircleShape).background(color),
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(if (open) "مفتوح" else "مغلق", color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        Column(modifier) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(8.dp).offset(y = 1.dp)
+                        .then(if (open) Modifier.alpha(pulse).scale(0.8f + 0.2f * pulse) else Modifier)
+                        .clip(CircleShape).background(color),
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(if (open) "مفتوح" else "مغلق", color = color, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            }
+            if (!open && nextOpen != null) {
+                Text(openText(nextOpen, now), color = C.Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
+            }
         }
     }
 }

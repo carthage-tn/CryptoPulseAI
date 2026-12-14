@@ -77,10 +77,27 @@ class YahooApi(private val net: Net) {
         val now = System.currentTimeMillis() / 1000L
         val reg = meta.optJSONObject("currentTradingPeriod")?.optJSONObject("regular")
         val open = if (reg == null || reg.optLong("end", 0L) <= 0L) null else now >= reg.optLong("start", 0L) && now < reg.optLong("end", 0L)
-        return Live(price, meta.optLong("regularMarketTime", now), if (pc.isNaN() || pc <= 0.0) price else pc, open)
+        return Live(price, meta.optLong("regularMarketTime", now), if (pc.isNaN() || pc <= 0.0) price else pc, open,
+            if (open == false && reg != null) nextOpenAt(symbol, reg.optLong("start", 0L), now, meta.optLong("gmtoffset", 0L)) else null)
     }
 
     /** Full daily history (adjusted), today's unfinished bar dropped. */
+    /** Start of the next regular session (epoch seconds): today's start if it is still ahead, else the next trading weekday. */
+    private fun nextOpenAt(symbol: String, start: Long, now: Long, gmtOffset: Long): Long? {
+        if (start <= 0L) return null
+        if (start > now) return start
+        val saudi = symbol.endsWith(".SR")
+        var t = start
+        var guard = 0
+        while ((t <= now || isWeekend(t + gmtOffset, saudi)) && guard++ < 14) t += 86400L
+        return t
+    }
+
+    private fun isWeekend(localSec: Long, saudi: Boolean): Boolean {
+        val dow = (Math.floorDiv(localSec, 86400L) + 4L).mod(7L).toInt()   // 0 = Sunday ... 6 = Saturday
+        return if (saudi) dow == 5 || dow == 6 else dow == 0 || dow == 6
+    }
+
     suspend fun daily(symbol: String): List<Candle> = parseBars(chartText(symbol, "max").text)
 
     /** List summary: price, previous close and 1-year return from the 1-year daily chart. */

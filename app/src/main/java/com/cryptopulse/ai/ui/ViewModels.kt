@@ -41,6 +41,8 @@ data class HomeState(
     val marketRets: Map<String, Double> = emptyMap(),
     /** true = the stock's market is open now, false = closed (unknown until the first live check). */
     val open: Map<String, Boolean> = emptyMap(),
+    /** When a closed market opens next (epoch seconds), keyed by stock symbol. */
+    val nextOpen: Map<String, Long> = emptyMap(),
     val loading: Boolean = true,
     val query: String = "",
     val hits: List<SearchHit> = emptyList(),
@@ -61,6 +63,15 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun symbolsOf(tab: Int, favorites: List<String>): List<String> =
         if (tab == 0) favorites else Group.entries[tab - 1].symbols
+
+    /** Re-reads the saved favourites (they change in the detail screen) and loads any new ones. */
+    fun syncFavorites() {
+        val f = repo.settings.favorites()
+        if (f != _state.value.favorites) {
+            _state.update { it.copy(favorites = f) }
+            load()
+        }
+    }
 
     fun setTab(t: Int) {
         _state.update { it.copy(tab = t) }
@@ -125,7 +136,8 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                                         else st.copy(
                                             quotes = st.quotes + (sym to q.copy(
                                                 price = l.price, prevClose = if (l.prevClose > 0.0) l.prevClose else q.prevClose)),
-                                            open = if (l.open != null) st.open + (sym to l.open) else st.open)
+                                            open = if (l.open != null) st.open + (sym to l.open) else st.open,
+                                            nextOpen = if (l.nextOpen != null) st.nextOpen + (sym to l.nextOpen) else st.nextOpen - sym)
                                     }
                                 }
                             }

@@ -38,6 +38,7 @@ fun HomeScreen(onOpen: (String) -> Unit) {
     val vm: HomeViewModel = viewModel()
     val s by vm.state.collectAsStateWithLifecycle()
     LifecycleStartEffect(vm) {
+        vm.syncFavorites()
         vm.startLive()
         onStopOrDispose { vm.stopLive() }
     }
@@ -113,7 +114,7 @@ fun HomeScreen(onOpen: (String) -> Unit) {
                         Column(horizontalAlignment = Alignment.End) {
                             Text(Fmt.price(q.price) + " " + q.currency, color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             Text(Fmt.pct(q.dayPct), color = changeColor(q.dayPct), fontSize = 12.sp)
-                            MarketBadge(s.open[sym], Modifier.padding(top = 4.dp))
+                            MarketBadge(s.open[sym], s.nextOpen[sym], Modifier.padding(top = 8.dp))
                         }
                     }
                 }
